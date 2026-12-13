@@ -2515,6 +2515,30 @@ impl Store {
         })
     }
 
+    /// Whether the note sits where the user last filed it by hand: its newest not-undone
+    /// `episode_move` change ("Move to…") put it on the node it is on now. The automatic tiers
+    /// never re-file such a note (a review once moved a note the user had just moved, and the
+    /// user had to move it back). An undo of the move (the change marked undone, or the UI's
+    /// ⌘Z putting it back elsewhere) ends the pin.
+    pub fn episode_filed_by_user(&self, id: i64) -> Result<bool, StoreError> {
+        use rusqlite::OptionalExtension;
+        let moved_to: Option<Option<i64>> = self
+            .conn
+            .query_row(
+                "SELECT json_extract(after_json, '$.node_id') FROM changes
+                 WHERE kind = 'episode_move' AND undone = 0
+                   AND json_extract(after_json, '$.episode_id') = ?1
+                 ORDER BY created_at DESC, id DESC LIMIT 1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(Some(moved_to)) = moved_to else {
+            return Ok(false);
+        };
+        Ok(self.episode(id)?.and_then(|e| e.node_id) == Some(moved_to))
+    }
+
     pub fn episode(&self, id: i64) -> Result<Option<Episode>, StoreError> {
         use rusqlite::OptionalExtension;
         Ok(self
@@ -4593,6 +4617,38 @@ mod tests {
         assert_eq!(s.changes(50)?.len(), changes);
         assert!(!s.restore_episode_node(e.id, Some(9999))?);
         assert!(!s.restore_episode_node(9999, None)?);
+        Ok(())
+    }
+
+    /// A note is pinned while it sits where the user last moved it; a brain re-file, the
+    /// UI's undo (back elsewhere) or an undone change ends the pin.
+    #[test]
+    fn a_note_is_filed_by_the_user_while_it_sits_where_they_moved_it() -> R {
+        let s = Store::open_in_memory()?;
+        let work = s.categories()?[0].id;
+        let a = s.add_node(Some(work), NodeKind::Project, "A", "", Origin::Auto)?;
+        let b = s.add_node(Some(work), NodeKind::Project, "B", "", Origin::Auto)?;
+        let e = s.insert_episode(0, 10, &EpisodeContent::default(), 1)?;
+        assert!(!s.episode_filed_by_user(e.id)?, "never moved");
+        assert!(s.move_episode(e.id, a.id, 5)?);
+        assert!(s.episode_filed_by_user(e.id)?);
+        // somebody else re-files it: no longer where the user put it
+        s.set_episode_node(e.id, Some(b.id))?;
+        assert!(!s.episode_filed_by_user(e.id)?);
+        // the user moves it again, then undoes with ⌘Z (no change row)
+        assert!(s.move_episode(e.id, a.id, 6)?);
+        assert!(s.episode_filed_by_user(e.id)?);
+        assert!(s.restore_episode_node(e.id, Some(b.id))?);
+        assert!(!s.episode_filed_by_user(e.id)?);
+        // undone moves don't count: with every move undone nothing pins the note
+        assert!(s.move_episode(e.id, a.id, 7)?);
+        s.conn.execute(
+            "UPDATE changes SET undone = 1 WHERE kind = 'episode_move'
+               AND json_extract(after_json, '$.node_id') = ?1",
+            [a.id],
+        )?;
+        assert!(!s.episode_filed_by_user(e.id)?, "every move to A undone");
+        assert!(!s.episode_filed_by_user(9999)?);
         Ok(())
     }
 

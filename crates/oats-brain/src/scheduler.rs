@@ -2218,10 +2218,15 @@ impl Worker {
 
     fn run_review(&mut self, force: bool) {
         let midnight = crate::dates::local_midnight_ms(now_ms());
-        let episodes = self
+        // media notes are out of the review's reach (no tree, no merges with conversation):
+        // sending them only spent the review on re-marking videos low-signal
+        let episodes: Vec<_> = self
             .store
             .episodes_between(midnight, i64::MAX)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| !e.is_media())
+            .collect();
         self.review_due = Some(Instant::now() + self.cfg.review_every);
         if !force && (episodes.len() < 2 || self.episodes_since_review == 0) {
             return;
@@ -2251,7 +2256,7 @@ impl Worker {
                 .ok_or_else(|| "no structured output".to_owned())
                 .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
             w.progress("review", "applying", 3, 3);
-            let lines = interpret::apply_review(
+            let outcome = interpret::apply_review_full(
                 &w.store,
                 &tree,
                 &episodes,
@@ -2260,6 +2265,14 @@ impl Worker {
                 now_ms(),
             )
             .map_err(|e| e.to_string())?;
+            // a merged note is re-interpreted from all its segments, like a hand merge
+            for id in outcome.rewrite {
+                if !w.rewrite.contains(&id) {
+                    w.queued("rewrite", Some(id));
+                    w.rewrite.push_back(id);
+                }
+            }
+            let lines = outcome.lines;
             Ok(JobOutput {
                 summary: format!("{} changes over {} episodes", lines.len(), episodes.len()),
                 cost_usd: resp.cost_usd,

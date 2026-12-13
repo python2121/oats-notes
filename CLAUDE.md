@@ -621,7 +621,18 @@ scheduler, all platform-neutral, all testable without the CLI (a fake `claude` s
   `interpret::series_hint` adds `series: true` + the earlier notes and where they are filed
   when the chunk's meeting link (`meeting_key`, non-empty) was heard on an EARLIER local day
   (`Store::episodes_with_meeting_ref`); the scheduler builds requests with
-  `interpret_request_full(…, series)`.
+  `interpret_request_full(…, series)`. A link that names no meeting
+  (`episodes::meeting_key_is_specific`: path empty or `/`, e.g. Teams' landing URL
+  `https://teams.cloud.microsoft/`, shared by every Teams call; or no URL) is never a series
+  key: `interpret::series_slot_hint` lists instead the real notes from the same local weekday
+  and time (± 20 min) on each of the last 4 weeks as `series: maybe`. **Hand filing is
+  final**: `Store::episode_filed_by_user` (the newest not-undone `episode_move` put the note
+  where it is now) — a revision keeps that node and proposes no project, and the review's
+  `set_node` skips it. **Review guards** (`apply_review_full` → `ReviewOutcome`): placeholder
+  actions (reason contains "placeholder" / starts with "skip") are dropped; a merge of a real
+  and a low-signal note keeps the real one; no merge touches a hand-edited note; a
+  conversation merge queues `Rewrite(survivor)`; media notes are never sent to the review.
+  Evidence and further proposals: `docs/organisation-review-2026-12.md`.
 - `hotword`: "hey computer" / "hey oats" (`OATS_HOTWORDS`) detected on segment TEXT,
   punctuation-insensitive, and only on the user's own microphone (`hotword::can_command`: a
   `them:` segment or a mic echo never commands this computer); the command text goes to
