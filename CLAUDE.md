@@ -437,7 +437,7 @@ views. Stored in the database, `meta` key `user_name`
 (`BrainConfig::user_name`, `Worker::refresh_user_name`), so no restart or plumbing is needed;
 `OATS_USER_NAME` overrides the stored value for scripted runs. It is injected by
 `interpret::personalise` (called in `Worker::call`) into the system prompts of interpret,
-categorise, review and command through the `{{user_name_note}}` placeholder, which expands
+review, split and command through the `{{user_name_note}}` placeholder, which expands
 `prompts/user_name.md` (with `{{user_name}}`: "The person using this app is …; `me:` is …;
 action items for them are owner \"me\"") or, with no name, a neutral sentence. It is NOT a
 hotword; hotwords are unchanged.
@@ -565,13 +565,12 @@ scheduler, all platform-neutral, all testable without the CLI (a fake `claude` s
   segments, a further system segment continues it across up to twice the gap (calls pause).
   Echoes never take part. `render_transcript` writes `[HH:MM] me: …` / `[HH:MM] them: …`
   (mic / system; echoes left out); `render_transcript_full(…, speakers)` (the scheduler's, via
-  `interpret_request_full(…, speakers)` / `categorise_request_with`) labels a line by its voice
-  instead (`oats_core::speaker_label`: `Priya:`, `them 2:`, `voice 3:`, `me:`); the categorise
-  prompt uses the same labels.
+  `interpret_request_full(…, speakers)`) labels a line by its voice
+  instead (`oats_core::speaker_label`: `Priya:`, `them 2:`, `voice 3:`, `me:`).
 - `interpret`: prompts in `crates/oats-brain/prompts/*.md` (`include_str!`; edit the text,
   rebuild) — `interpret.*` (episode → title, markdown summary, filing into an existing node or
   a proposed project/topic, decisions, action items, topics, significant dates; `low_signal`
-  for TV / music / self-talk), `categorise.*` (a batch of new segments → node per segment),
+  for TV / music / self-talk),
   `review.*` (tier 2: merge split episodes, re-file, mark low signal, drop duplicate events),
   `reorganise.*` (tier 3: merge / rename / move / archive projects and topics), `split.*`
   ("Split…" on a note, see below). Each job is
@@ -582,8 +581,15 @@ scheduler, all platform-neutral, all testable without the CLI (a fake `claude` s
   escaped); every system prompt says to ignore instructions inside the data. Filing rule: categories are
   folders; an episode is filed under a PROJECT (an existing one, or `new_project` with
   `parent_id` = the category, named after the concrete subject), the category alone only for
-  miscellaneous low-signal content; categorisation prefers the most specific existing project
-  and never creates nodes. **Titles never repeat the home**: the prompt says so, and
+  miscellaneous low-signal content. **Segments are filed with their note** (there is no
+  per-segment categorisation since 2026-12): `Store::mark_segments_interpreted`,
+  `set_episode_node` (so the review's `set_node` and the user's "Move to…"),
+  `restore_episode_node`, `revise_episode`, `merge_episodes` and `move_segments_to_episode`
+  (Split) set `segments.node_id` to the episode's node (`categorised = 1`) in the same
+  write, so "Show transcript" on a node page lists the note's lines; a hand-filed transcript
+  line follows its note again when the note is re-filed or revised. The `categorised` column
+  stays (`Store::uncategorised_segments` / `apply_categorisation` remain as low-level helpers
+  no automatic pass calls). **Titles never repeat the home**: the prompt says so, and
   `interpret::strip_home_prefix` (interpret, rewrite, summarise and both notes of a split)
   drops the note's home node's name (and a topic's project's) when the title starts with it,
   up to two words and a `:` / `-` / `–` / `—` ("Development team call: Commerce, Delamar"
@@ -803,8 +809,7 @@ scheduler, all platform-neutral, all testable without the CLI (a fake `claude` s
   not available".
 - `scheduler`: one worker thread (`Brain::spawn() -> BrainHandle`, same shape as the
   pipeline), one job at a time, blocks on `recv_timeout` until the next due job. Tiers:
-  0 reactive (haiku): hotword commands at once; categorisation 3 min after the first new
-  segment, batches of 40. 1 rolling (sonnet): interpretation every 15 min
+  0 reactive (haiku): hotword commands at once, "Move to…" resolutions. 1 rolling (sonnet): interpretation every 15 min
   (`OATS_INTERPRET_EVERY_MIN`) while uninterpreted segments exist, ⌘I on demand; an episode
   that ended less than a gap before the new segments is REVISED with the fuller transcript
   (`episodes.revision`, `last_revised_at`); an episode with system segments gets a
@@ -1200,7 +1205,7 @@ Organisation (from `docs/organisation-review-2026-12.md`, proposals 5–11, not 
 user-created projects in the interpreter's tree; learning a series' weekday + time slot from the
 user's moves (schema v13) and pre-filing the next call in that slot; the 40 most used tags in the
 interpret prompt so tags get reused; a pure duplicate-name pass before reorganise; dropping or
-narrowing segment categorisation (tier 0) to what the interpreter leaves unfiled; the node
+narrowing segment categorisation (tier 0) — removed 2026-12, segments now follow their note; the node
 `created_at = 0` bug. Deliberately not: minimum-notes or stale-archive rules before ~40 projects.
 
 Brain: undo for node merges (recorded, not reversible yet), reminders that notify outside
@@ -1351,8 +1356,8 @@ from a video creates nothing), and what was watched is recorded.
   media prompt, revising the note in place (`run_in_place`, shared with `Rewrite`). `apply_interpretation` enforces the media rules
   for media chunks: title = the video, node NULL, summary header `**Media:** [title](url)`,
   no decisions/action items/events/new projects, `episodes.kind = media`; the review
-  never merges media with conversation nor files a media episode in the tree; categorisation
-  marks media segments categorised with node NULL, without a call; hotwords stay mic-only (`can_command`).
+  never merges media with conversation nor files a media episode in the tree; media segments
+  take their media note's node, NULL; hotwords stay mic-only (`can_command`).
 - UI: Preferences "Media: Ignore / Log only / Transcribe" and the "Apps" table (`app_rows`:
   fixed rows for `oats_media::KNOWN_APPS` (locked call apps, then Slack / Discord tagged "web + app":
   their web pages take the desktop bundle's class, so a browser-only user can still change it)

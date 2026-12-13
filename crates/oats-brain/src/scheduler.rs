@@ -9,14 +9,13 @@
 //! | tier | job | model | when |
 //! |---|---|---|---|
 //! | 0 reactive | hotword command | haiku | immediately when a segment with the hotword arrives |
-//! | 0 reactive | categorise new segments | haiku | a few minutes after the first new segment, in batches |
 //! | 1 rolling | interpret episodes | sonnet | every 15 min while uninterpreted segments exist, or on demand; an episode still "open" (speech within the gap) is **revised** on the next run with the fuller transcript |
 //! | 2 review | coherence review of the day | sonnet | every 4 h, or after N new episodes, or on demand |
 //! | 3 reorganise | tidy the node tree | opus | once a day in the idle window (02:00–05:00 local), or on demand |
 //!
 //! Budget: a daily USD cap summed from `brain_runs` (tiers 1–3 skip when hit), a
 //! max-runs-per-hour guard for tiers 1–3, and `--max-budget-usd` on every CLI call. Tier 0
-//! (commands, categorisation) counts toward the daily total but has its own limits so voice
+//! (commands, moves) counts toward the daily total but has its own limits so voice
 //! commands keep working while interpretation pauses: at most `tier0_per_hour` runs an hour
 //! and a hard ceiling of twice the daily budget. Every run is recorded with model, cost and
 //! duration; structural changes land in `changes`.
@@ -107,9 +106,6 @@ pub struct BrainConfig {
     pub enabled: bool,
     pub cli: ClaudeCli,
     pub models: TierModels,
-    /// Categorise new segments this long after the first one arrives.
-    pub categorise_after: Duration,
-    pub categorise_batch: usize,
     /// The rolling-window interpretation cadence.
     pub interpret_every: Duration,
     /// How many chunks one interpretation run interprets at most (the rest wait a minute).
@@ -125,7 +121,7 @@ pub struct BrainConfig {
     pub daily_budget_usd: f64,
     /// Runs per rolling hour (all tiers counted) above which tiers 1–3 wait.
     pub max_runs_per_hour: i64,
-    /// Tier 0 runs (commands + categorisation) per rolling hour; tier 0 is otherwise only
+    /// Tier 0 runs (commands, moves) per rolling hour; tier 0 is otherwise only
     /// stopped by the hard ceiling of twice `daily_budget_usd`.
     pub tier0_per_hour: i64,
     pub episode_rule: EpisodeRule,
@@ -154,8 +150,6 @@ impl Default for BrainConfig {
             enabled: true,
             cli: ClaudeCli::default(),
             models: TierModels::default(),
-            categorise_after: Duration::from_secs(3 * 60),
-            categorise_batch: 40,
             interpret_every: Duration::from_secs(15 * 60),
             interpret_chunks_per_run: 6,
             min_chunk_chars: 80,
@@ -419,7 +413,7 @@ impl Outbox {
 
 /// How long a job that failed (or hit a rate limit) waits before it is tried again.
 const FAILURE_BACKOFF: Duration = Duration::from_secs(15 * 60);
-/// How long a command or categorisation held back by tier 0's own limits waits.
+/// How long a command held back by tier 0's own limits waits.
 const TIER0_WAIT: Duration = Duration::from_secs(5 * 60);
 /// How long the thread waits before restarting after a panic outside a job.
 const RESTART_PAUSE: Duration = Duration::from_secs(60);
@@ -583,7 +577,6 @@ struct Worker {
     splits: VecDeque<(i64, String)>,
     deferred_splits: VecDeque<DeferredSplit>,
     undo: VecDeque<i64>,
-    categorise_due: Option<Instant>,
     interpret_due: Option<Instant>,
     interpret_force: bool,
     review_due: Option<Instant>,
@@ -687,7 +680,6 @@ impl Worker {
             splits: VecDeque::new(),
             deferred_splits: VecDeque::new(),
             undo: VecDeque::new(),
-            categorise_due: None,
             interpret_due: None,
             interpret_force: false,
             review_due: None,
@@ -752,14 +744,6 @@ impl Worker {
             if self.store.uninterpreted_count().unwrap_or(0) > 0 {
                 self.interpret_due = Some(now);
             }
-            if self
-                .store
-                .uncategorised_segments(1)
-                .is_ok_and(|v| !v.is_empty())
-            {
-                let at = now + self.cfg.categorise_after;
-                self.categorise_due = Some(self.categorise_due.map_or(at, |d| d.min(at)));
-            }
             self.report_backlog();
         }
     }
@@ -815,14 +799,6 @@ impl Worker {
     /// Work left from before (uninterpreted segments, a reorganisation due) is scheduled at
     /// startup so the brain catches up without waiting for new speech.
     fn schedule_initial(&mut self) {
-        if self
-            .store
-            .uncategorised_segments(1)
-            .map(|v| !v.is_empty())
-            .unwrap_or(false)
-        {
-            self.categorise_due = Some(Instant::now() + self.cfg.categorise_after);
-        }
         if self.store.uninterpreted_count().unwrap_or(0) > 0 {
             self.interpret_due = Some(Instant::now() + Duration::from_secs(60));
         }
@@ -965,11 +941,6 @@ impl Worker {
                     self.settled("split", Some(id));
                     continue;
                 }
-                if due(self.categorise_due) {
-                    self.categorise_due = None;
-                    self.run_categorise();
-                    continue;
-                }
                 if due(self.interpret_due) {
                     self.interpret_due = None;
                     let force = std::mem::take(&mut self.interpret_force);
@@ -994,21 +965,16 @@ impl Worker {
                 }
             }
             let next = if up {
-                [
-                    self.categorise_due,
-                    self.interpret_due,
-                    self.review_due,
-                    self.reorganise_due,
-                ]
-                .into_iter()
-                .chain(self.pending_commands.iter().map(|p| p.not_before))
-                .chain(
-                    self.deferred_splits
-                        .iter()
-                        .map(|d| Some(d.since + DEFERRED_SPLIT_MAX)),
-                )
-                .flatten()
-                .min()
+                [self.interpret_due, self.review_due, self.reorganise_due]
+                    .into_iter()
+                    .chain(self.pending_commands.iter().map(|p| p.not_before))
+                    .chain(
+                        self.deferred_splits
+                            .iter()
+                            .map(|d| Some(d.since + DEFERRED_SPLIT_MAX)),
+                    )
+                    .flatten()
+                    .min()
             } else {
                 self.probe_due()
                     .into_iter()
@@ -1129,9 +1095,6 @@ impl Worker {
             return;
         }
         let now = Instant::now();
-        if self.categorise_due.is_none() {
-            self.categorise_due = Some(now + self.cfg.categorise_after);
-        }
         if self.interpret_due.is_none() {
             self.interpret_due = Some(now + self.cfg.interpret_every);
         }
@@ -1156,7 +1119,7 @@ impl Worker {
                 ))
             } else if tier0 >= self.cfg.tier0_per_hour {
                 Some(format!(
-                    "{tier0} voice commands / categorisations in the last hour; waiting"
+                    "{tier0} voice commands / moves in the last hour; waiting"
                 ))
             } else {
                 None
@@ -1712,90 +1675,6 @@ impl Worker {
         self.out.send(BrainEvent::Changed(vec![
             "A voice command failed".to_owned(),
         ]));
-    }
-
-    // ---- tier 0: categorisation -----------------------------------------------------------
-
-    fn run_categorise(&mut self) {
-        let batch = match self
-            .store
-            .uncategorised_segments(self.cfg.categorise_batch as i64)
-        {
-            Ok(b) => b,
-            Err(e) => {
-                self.out
-                    .send(BrainEvent::Warning(format!("categorise: {e}")));
-                return;
-            }
-        };
-        if batch.is_empty() {
-            return;
-        }
-        let more = batch.len() >= self.cfg.categorise_batch;
-        // media (YouTube, music) is categorised without a call and filed nowhere: the Media
-        // view shows it
-        let (media, batch): (Vec<TranscriptRow>, Vec<TranscriptRow>) =
-            batch.into_iter().partition(episodes::is_media_row);
-        if !media.is_empty() {
-            let filed: Vec<(i64, Option<i64>)> = media.iter().map(|r| (r.id, None)).collect();
-            match self.store.apply_categorisation(&filed) {
-                Ok(()) => self.out.send(BrainEvent::Changed(Vec::new())),
-                Err(e) => self
-                    .out
-                    .send(BrainEvent::Warning(format!("categorise media: {e}"))),
-            }
-        }
-        if batch.is_empty() {
-            if more {
-                self.categorise_due = Some(Instant::now());
-            }
-            return;
-        }
-        if !self.cli_ready() {
-            self.categorise_due = Some(Instant::now() + Duration::from_secs(30 * 60));
-            return;
-        }
-        if !self.within_budget(Tier::Reactive) {
-            self.categorise_due = Some(Instant::now() + TIER0_WAIT);
-            return;
-        }
-        let model = self.cfg.models.reactive.clone();
-        let ok = self
-            .run_job(Tier::Reactive, "categorise", move |w, _| {
-                let tree = w.store.nodes().map_err(|e| e.to_string())?;
-                let speakers = w.speaker_map();
-                let req = interpret::categorise_request_with(
-                    &tree,
-                    &batch,
-                    &Local::now(),
-                    Some(model),
-                    &speakers,
-                );
-                let resp = w.call(&req).map_err(JobError::from)?;
-                let cat: interpret::Categorisation = resp
-                    .structured
-                    .as_ref()
-                    .ok_or_else(|| "no structured output".to_owned())
-                    .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
-                let filed = interpret::apply_categorisation(&w.store, &tree, &batch, &cat)
-                    .map_err(|e| e.to_string())?;
-                Ok(JobOutput {
-                    summary: format!("{filed} of {} segments filed", batch.len()),
-                    cost_usd: resp.cost_usd,
-                    duration_ms: resp.duration_ms,
-                    model: resp.model,
-                    lines: Vec::new(),
-                    changed: filed > 0,
-                })
-            })
-            .is_ok();
-        if !ok {
-            // tier 0 has no budget guard: a failing batch (bad output, refusals) must not be
-            // retried — and paid for — every 20 s; try again after a pause
-            self.categorise_due = Some(Instant::now() + FAILURE_BACKOFF);
-        } else if more {
-            self.categorise_due = Some(Instant::now() + Duration::from_secs(20));
-        }
     }
 
     // ---- tier 1: rolling-window interpretation --------------------------------------------
@@ -2404,7 +2283,7 @@ mod tests {
         assert_eq!(c.interpret_every, Duration::from_secs(900));
     }
 
-    /// A fake `claude` that answers by schema: an interpretation, a categorisation, a split
+    /// A fake `claude` that answers by schema: an interpretation, a split
     /// (line 2 goes to a new "To-dos" note) or a command (a spoken "split the last note" is
     /// a `split_note`, anything else the property-taxes example), so one script serves every
     /// job.
@@ -2424,7 +2303,6 @@ case "$ARGS" in
       *"split the last note"*) echo '{"type":"result","is_error":false,"result":"","total_cost_usd":0.002,"duration_ms":300,"structured_output":{"actions":[{"intent":"split_note","title":null,"date":null,"time":null,"all_day":false,"relative_to_event":false,"offset_days":null,"in_minutes":null,"text":"the to-dos","details":null,"node_name":null,"category_name":null,"note_ref":null}]}}';;
       *) echo '{"type":"result","is_error":false,"result":"","total_cost_usd":0.002,"duration_ms":300,"structured_output":{"actions":[{"intent":"add_event","title":"Property taxes due","date":"2026-12-12","time":null,"all_day":true,"relative_to_event":false,"offset_days":null,"text":null,"details":"","node_name":null,"category_name":null},{"intent":"add_reminder","title":null,"date":null,"time":null,"all_day":true,"relative_to_event":true,"offset_days":-7,"text":null,"details":null,"node_name":null,"category_name":null}]}}';;
     esac;;
-  *segment_id*) echo '{"type":"result","is_error":false,"result":"","total_cost_usd":0.001,"duration_ms":200,"structured_output":{"items":[]}}';;
   *) echo '{"type":"result","is_error":true,"result":"unexpected request"}';;
 esac
 "#;
@@ -2718,26 +2596,6 @@ esac
         );
         assert!(
             w.interpret_due
-                .is_some_and(|d| d >= before + FAILURE_BACKOFF - Duration::from_secs(1))
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_failing_categorisation_is_not_retried_every_20_seconds() {
-        let dir = temp_dir("catfail");
-        let mut w = bare_worker(script_cli(&dir, "echo 'not json'"));
-        w.cfg.categorise_batch = 2;
-        let sid = w.store.begin_session(0, "e").unwrap();
-        for i in 0..3 {
-            w.store
-                .insert_segment(sid, i * 1000, i * 1000 + 500, LONG_TEXT, None)
-                .unwrap();
-        }
-        let before = Instant::now();
-        w.run_categorise();
-        assert!(
-            w.categorise_due
                 .is_some_and(|d| d >= before + FAILURE_BACKOFF - Duration::from_secs(1))
         );
         let _ = std::fs::remove_dir_all(&dir);

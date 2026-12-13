@@ -7,7 +7,7 @@
 //! - [`episodes`]: cuts the day's segments into episodes (silence gap, length cap) — pure.
 //! - [`interpret`]: the prompts (`prompts/*.md`, editable) and the jobs: episode
 //!   interpretation (title, summary, filing into the node tree, decisions, action items,
-//!   topics, significant dates), per-segment categorisation, the coherence review and the
+//!   topics, significant dates; the note's segments are filed with it), the coherence review and the
 //!   tree reorganisation — build request → parse → apply to the store, all testable with
 //!   canned JSON.
 //! - [`hotword`]: "hey computer, …" detected on transcript text, turned into actions (event,

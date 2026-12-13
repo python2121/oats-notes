@@ -16,8 +16,8 @@
 //!   projects. Segments, episodes, events and notes link to the most specific node.
 //! - `segments(id, session_id, started_at, ended_at, text, confidence NULL, node_id NULL,
 //!   episode_id NULL, interpreted_at NULL, categorised, source, echo_of NULL)` — one per
-//!   transcribed speech segment, indexed on `started_at`. `categorised` = the cheap
-//!   per-segment pass (or the user) filed it; `interpreted_at` = when it last went through
+//!   transcribed speech segment, indexed on `started_at`. `categorised` = filed by its
+//!   episode's interpretation or re-filing (the node follows the episode's), or by the user; `interpreted_at` = when it last went through
 //!   episode interpretation. `source` = `mic` | `system` (the lane; v3, default `mic`);
 //!   `echo_of` = the system segment a microphone segment merely repeats (the speakers heard
 //!   by the microphone, see [`crate::echo`]); echoes are kept but left out of every listing
@@ -604,6 +604,11 @@ const SCHEMA_VERSION: i64 = 12;
 
 /// At most this many tags in a search's Tags section.
 pub const TAG_LIMIT: usize = 40;
+
+/// Files an episode's segments where the episode is (`?1` = the episode id).
+const STAMP_EPISODE_SEGMENTS: &str = "UPDATE segments SET categorised = 1,
+     node_id = (SELECT node_id FROM episodes WHERE id = ?1)
+ WHERE episode_id = ?1";
 
 /// The v2 schema, first half (meta, sessions, nodes, episodes); every statement is idempotent so
 /// it doubles as the "make sure everything exists" step.
@@ -1869,7 +1874,9 @@ impl Store {
         )
     }
 
-    /// Segments the cheap categorisation pass hasn't seen, oldest first (at most `limit`).
+    /// Segments not yet filed by an interpretation or the user (`categorised = 0`), oldest
+    /// first (at most `limit`). No automatic pass reads it since the tier-0 categorisation
+    /// was removed (2026-12); kept for the column's audits and tests.
     pub fn uncategorised_segments(&self, limit: i64) -> Result<Vec<TranscriptRow>, StoreError> {
         self.query_segments(
             &format!(
@@ -1930,8 +1937,9 @@ impl Store {
         Ok(())
     }
 
-    /// The automatic categorisation pass's result for a batch: `(segment_id, node_id)`.
-    /// Segments the user already filed are left as they are.
+    /// File a batch of unfiled segments: `(segment_id, node_id)`; segments already filed
+    /// (`categorised = 1`) are left as they are. (Once the tier-0 categorisation's write;
+    /// now a low-level helper — interpretation files segments with their episode.)
     pub fn apply_categorisation(&self, filed: &[(i64, Option<i64>)]) -> Result<(), StoreError> {
         let tx = Savepoint::begin(&self.conn)?;
         for (segment_id, node_id) in filed {
@@ -1944,7 +1952,9 @@ impl Store {
         Ok(())
     }
 
-    /// Attach segments to an episode and stamp them interpreted.
+    /// Attach segments to an episode and stamp them interpreted — and filed where the episode
+    /// is (`segments.node_id` = the episode's node), so a node page's "Show transcript" lists
+    /// them. (There is no separate per-segment categorisation any more.)
     pub fn mark_segments_interpreted(
         &self,
         segment_ids: &[i64],
@@ -1954,7 +1964,9 @@ impl Store {
         let tx = Savepoint::begin(&self.conn)?;
         for id in segment_ids {
             tx.execute(
-                "UPDATE segments SET episode_id = ?2, interpreted_at = ?3 WHERE id = ?1",
+                "UPDATE segments SET episode_id = ?2, interpreted_at = ?3, categorised = 1,
+                     node_id = (SELECT node_id FROM episodes WHERE id = ?2)
+                 WHERE id = ?1",
                 rusqlite::params![id, episode_id, at],
             )?;
         }
@@ -2332,6 +2344,8 @@ impl Store {
                 now
             ],
         )?;
+        // a revision may re-file the note: its segments follow
+        self.stamp_episode_segments(id)?;
         Ok(())
     }
 
@@ -2406,6 +2420,9 @@ impl Store {
              WHERE id = ?1 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM nodes WHERE id = ?2))",
             rusqlite::params![id, node_id],
         )?;
+        if n > 0 {
+            self.stamp_episode_segments(id)?;
+        }
         Ok(n > 0)
     }
 
@@ -2484,11 +2501,19 @@ impl Store {
     }
 
     pub fn set_episode_node(&self, id: i64, node_id: Option<i64>) -> Result<(), StoreError> {
-        self.conn.execute(
+        let tx = Savepoint::begin(&self.conn)?;
+        tx.execute(
             "UPDATE episodes SET node_id = ?2 WHERE id = ?1",
             rusqlite::params![id, node_id],
         )?;
+        tx.execute(STAMP_EPISODE_SEGMENTS, [id])?;
+        tx.commit()?;
         Ok(())
+    }
+
+    /// File every segment of episode `id` where the episode is filed (`segments.node_id`).
+    pub fn stamp_episode_segments(&self, id: i64) -> Result<usize, StoreError> {
+        Ok(self.conn.execute(STAMP_EPISODE_SEGMENTS, [id])?)
     }
 
     /// The user moves a note (an episode) to another node: refiled and recorded as an
@@ -2889,7 +2914,9 @@ impl Store {
         }
         let tx = Savepoint::begin(&self.conn)?;
         tx.execute(
-            "UPDATE segments SET episode_id = ?2 WHERE episode_id = ?1",
+            "UPDATE segments SET episode_id = ?2,
+                 node_id = (SELECT node_id FROM episodes WHERE id = ?2), categorised = 1
+             WHERE episode_id = ?1",
             [from, into],
         )?;
         tx.execute(
@@ -2921,7 +2948,9 @@ impl Store {
         let mut n = 0;
         for id in ids {
             n += tx.execute(
-                "UPDATE segments SET episode_id = ?3 WHERE id = ?1 AND episode_id = ?2",
+                "UPDATE segments SET episode_id = ?3, categorised = 1,
+                     node_id = (SELECT node_id FROM episodes WHERE id = ?3)
+                 WHERE id = ?1 AND episode_id = ?2",
                 [*id, from, to],
             )?;
         }
@@ -4693,6 +4722,44 @@ mod tests {
         )?;
         assert!(!s.episode_filed_by_user(e.id)?, "every move to A undone");
         assert!(!s.episode_filed_by_user(9999)?);
+        Ok(())
+    }
+
+    /// A note's segments are filed where the note is: when interpreted, re-filed (brain or
+    /// user), revised, restored, and when another note is merged into it.
+    #[test]
+    fn segments_follow_their_notes_node() -> R {
+        let s = Store::open_in_memory()?;
+        let work = s.categories()?[0].id;
+        let a = s.add_node(Some(work), NodeKind::Project, "A", "", Origin::Auto)?;
+        let b = s.add_node(Some(work), NodeKind::Project, "B", "", Origin::Auto)?;
+        let sid = s.begin_session(0, "e")?;
+        let x = s.insert_segment(sid, 0, 10, "x", None)?;
+        let y = s.insert_segment(sid, 20, 30, "y", None)?;
+        let node = |id: i64| -> Result<Option<i64>, StoreError> {
+            Ok(s.segment(id)?.and_then(|r| r.node_id))
+        };
+        let content = |n: i64| EpisodeContent {
+            node_id: Some(n),
+            ..Default::default()
+        };
+        let e1 = s.insert_episode(0, 10, &content(a.id), 1)?;
+        s.mark_segments_interpreted(&[x.id], e1.id, 2)?;
+        assert_eq!(node(x.id)?, Some(a.id));
+        assert!(s.segment(x.id)?.is_some_and(|r| r.categorised));
+        s.set_episode_node(e1.id, Some(b.id))?;
+        assert_eq!(node(x.id)?, Some(b.id));
+        assert!(s.move_episode(e1.id, a.id, 3)?);
+        assert_eq!(node(x.id)?, Some(a.id));
+        s.revise_episode(e1.id, 0, 10, &content(b.id), 4)?;
+        assert_eq!(node(x.id)?, Some(b.id));
+        assert!(s.restore_episode_node(e1.id, None)?);
+        assert_eq!(node(x.id)?, None);
+        let e2 = s.insert_episode(20, 30, &content(a.id), 5)?;
+        s.mark_segments_interpreted(&[y.id], e2.id, 6)?;
+        s.merge_episodes(e1.id, e2.id)?;
+        assert_eq!((node(x.id)?, node(y.id)?), (Some(a.id), Some(a.id)));
+        assert_eq!(s.segments(View::Node(a.id))?.len(), 2);
         Ok(())
     }
 

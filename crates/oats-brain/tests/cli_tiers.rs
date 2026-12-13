@@ -202,26 +202,7 @@ fn every_tier_runs_through_the_isolated_cli() {
     let now = Local::now();
     let now_ms = now.timestamp_millis();
 
-    // ---- tier 0: categorise (haiku) ---------------------------------------------------------
     let tree = s.nodes().unwrap();
-    let req = interpret::categorise_request(&tree, &segs, &now, Some("haiku".into()));
-    let resp = f.run(
-        &req,
-        "haiku",
-        json!({"items": [
-            {"segment_id": segs[0].id, "node_id": work},
-            {"segment_id": segs[1].id, "node_id": null},
-            {"segment_id": segs[2].id, "node_id": 424242}
-        ]}),
-    );
-    let cat: interpret::Categorisation = serde_json::from_value(resp.structured.unwrap()).unwrap();
-    assert_eq!(cat.items.len(), 3);
-    assert_eq!(
-        interpret::apply_categorisation(&s, &tree, &segs, &cat).unwrap(),
-        1
-    );
-    assert!(s.uncategorised_segments(10).unwrap().is_empty());
-    assert_eq!(s.segments(View::Node(work)).unwrap().len(), 1);
 
     // ---- tier 1: interpret (sonnet) ---------------------------------------------------------
     let chunk = Chunk {
@@ -270,6 +251,11 @@ fn every_tier_runs_through_the_isolated_cli() {
     );
     assert_eq!(applied.new_nodes.len(), 2);
     let ep = &applied.episode;
+    // the note's segments are filed where the note is (no separate categorisation)
+    assert_eq!(
+        s.segments(View::Node(ep.node_id.unwrap())).unwrap().len(),
+        segs.len()
+    );
     assert_eq!(ep.title, "Exporter planning");
     assert_eq!(
         ep.node_id,
@@ -425,9 +411,9 @@ fn every_tier_runs_through_the_isolated_cli() {
     // ---- a request without a model falls back to the CLI's default ---------------------------
     let req = Request {
         model: None,
-        ..interpret::categorise_request(&tree, &segs, &now, None)
+        ..interpret::review_request(&tree, &[], &[], &now, None)
     };
-    f.run(&req, "haiku", json!({"items": []}));
+    f.run(&req, "haiku", json!({"actions": []}));
 }
 
 /// Without the isolation flags the fake refuses: proves the script really checks them (the
@@ -438,7 +424,7 @@ fn the_fake_rejects_a_non_isolated_invocation() {
     f.cli.isolate = false;
     std::fs::write(f.dir.join("expect_model"), "haiku").unwrap();
     std::fs::write(f.dir.join("response"), "{}").unwrap();
-    let req = interpret::categorise_request(&[], &[], &Local::now(), Some("haiku".into()));
+    let req = interpret::review_request(&[], &[], &[], &Local::now(), Some("haiku".into()));
     match f.cli.run(&req) {
         Err(CliError::Exit { code: 97, stderr }) => {
             assert!(stderr.contains("--safe-mode missing"), "{stderr}")

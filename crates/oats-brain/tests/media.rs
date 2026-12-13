@@ -191,7 +191,6 @@ cat >> '{prompts}'
 case "$*" in
   *intent*) echo command >> '{calls}'; echo '{{"type":"result","is_error":false,"result":"","total_cost_usd":0.002,"duration_ms":10,"structured_output":{{"actions":[{{"intent":"add_reminder","title":"call the printer","date":"2030-01-04","time":null,"all_day":true,"relative_to_event":false,"offset_days":null,"text":"call the printer","details":null,"node_name":null,"category_name":null}}]}}}}';;
   *low_signal*) echo interpret >> '{calls}'; echo '{{"type":"result","is_error":false,"result":"","total_cost_usd":0.01,"duration_ms":10,"structured_output":{{"title":"Launch planning call","summary":"- plan a launch","low_signal":false,"node_id":1,"new_project":{{"parent_id":1,"name":"Product launch","description":""}},"new_topic":null,"decisions":["Launch on Friday"],"action_items":[{{"text":"Email the press"}}],"topics":[],"events":[{{"title":"Call the printer","date":"2030-01-04","confidence":0.9}}]}}}}';;
-  *segment_id*) echo categorise >> '{calls}'; echo '{{"type":"result","is_error":false,"result":"","total_cost_usd":0.001,"duration_ms":10,"structured_output":{{"items":[]}}}}';;
   *) echo other >> '{calls}'; echo '{{"type":"result","is_error":false,"result":"","total_cost_usd":0.001,"duration_ms":10,"structured_output":{{"actions":[]}}}}';;
 esac
 "#,

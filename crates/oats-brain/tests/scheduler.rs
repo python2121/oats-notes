@@ -279,8 +279,8 @@ fn the_daily_cap_pauses_tiers_1_to_3_but_not_commands() {
 fn the_hourly_run_cap_pauses_tiers_1_to_3() {
     let dir = TempDir::new("hourly");
     seeded(&dir.0, |s| {
-        paid_run(s, 0, "categorise", 0.001);
-        paid_run(s, 0, "categorise", 0.001);
+        paid_run(s, 0, "command", 0.001);
+        paid_run(s, 0, "command", 0.001);
     });
     let h = spawn(
         &dir.0,

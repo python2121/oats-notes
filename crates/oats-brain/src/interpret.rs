@@ -1,5 +1,4 @@
-//! The prompts and the jobs: episode interpretation (tier 1), per-segment categorisation
-//! (tier 0), the coherence review (tier 2) and the reorganisation of the node tree (tier 3).
+//! The prompts and the jobs: episode interpretation (tier 1), the coherence review (tier 2) and the reorganisation of the node tree (tier 3).
 //! Each job is: build a [`Request`] (system prompt from `prompts/*.system.md`, user prompt
 //! rendered from `prompts/*.user.md`, a JSON schema), parse the structured result, apply it to
 //! the [`Store`]. Running the request is the scheduler's business, so everything here is
@@ -16,7 +15,7 @@ use chrono::{DateTime, Local, TimeZone, Timelike};
 use oats_core::store::{interpretation_event_key, name_key};
 use oats_core::{
     ActionItem, Decision, Episode, EpisodeContent, Event, NewEvent, Node, NodeKind, Origin, Store,
-    StoreError, TranscriptRow,
+    StoreError,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,8 +31,6 @@ use std::collections::HashMap;
 
 pub const INTERPRET_SYSTEM: &str = include_str!("../prompts/interpret.system.md");
 pub const INTERPRET_USER: &str = include_str!("../prompts/interpret.user.md");
-pub const CATEGORISE_SYSTEM: &str = include_str!("../prompts/categorise.system.md");
-pub const CATEGORISE_USER: &str = include_str!("../prompts/categorise.user.md");
 pub const REVIEW_SYSTEM: &str = include_str!("../prompts/review.system.md");
 pub const REVIEW_USER: &str = include_str!("../prompts/review.user.md");
 pub const REORGANISE_SYSTEM: &str = include_str!("../prompts/reorganise.system.md");
@@ -1479,115 +1476,6 @@ pub fn apply_speaker_names(
     Ok(named)
 }
 
-// ---- categorisation (tier 0) --------------------------------------------------------------
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub struct CategorisedItem {
-    pub segment_id: i64,
-    #[serde(default)]
-    pub node_id: Option<i64>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub struct Categorisation {
-    #[serde(default)]
-    pub items: Vec<CategorisedItem>,
-}
-
-pub fn categorise_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "items": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "segment_id": { "type": "integer" },
-                        "node_id": nullable("integer")
-                    },
-                    "required": ["segment_id", "node_id"],
-                    "additionalProperties": false
-                }
-            }
-        },
-        "required": ["items"],
-        "additionalProperties": false
-    })
-}
-
-pub fn categorise_request(
-    tree: &[Node],
-    segments: &[TranscriptRow],
-    now: &DateTime<Local>,
-    model: Option<String>,
-) -> Request {
-    categorise_request_with(tree, segments, now, model, &SpeakerMap::new())
-}
-
-/// [`categorise_request`] with speaker labels (the same as the interpretation's transcript).
-pub fn categorise_request_with(
-    tree: &[Node],
-    segments: &[TranscriptRow],
-    now: &DateTime<Local>,
-    model: Option<String>,
-    speakers: &SpeakerMap,
-) -> Request {
-    let mut lines = String::new();
-    for s in segments {
-        let who = speaker_label(s.speaker_id.and_then(|id| speakers.get(&id)), s.source);
-        lines.push_str(&format!(
-            "#{} [{}] {}: {}\n",
-            s.id,
-            clock(s.started_at, &Local),
-            strip_delimiters(&who.split_whitespace().collect::<Vec<_>>().join(" ")),
-            strip_delimiters(s.text.trim())
-        ));
-    }
-    Request {
-        system_prompt: CATEGORISE_SYSTEM.to_owned(),
-        user_prompt: render(
-            CATEGORISE_USER,
-            &[
-                ("now", &dates::describe_now(now)),
-                ("tree", &render_tree(tree, None)),
-                ("segments", &lines),
-            ],
-        ),
-        json_schema: Some(categorise_schema()),
-        model,
-        max_turns: None,
-    }
-}
-
-/// Apply a categorisation to the segments it was asked about (unknown ids and nodes are
-/// ignored; every asked segment is marked categorised so it is not asked again). Returns how
-/// many got a node.
-pub fn apply_categorisation(
-    store: &Store,
-    tree: &[Node],
-    asked: &[TranscriptRow],
-    cat: &Categorisation,
-) -> Result<usize, StoreError> {
-    let valid = |id: i64| tree.iter().any(|n| n.id == id && !n.archived);
-    let mut filed = Vec::new();
-    let mut count = 0;
-    for s in asked {
-        let node = cat
-            .items
-            .iter()
-            .find(|i| i.segment_id == s.id)
-            .and_then(|i| i.node_id)
-            .filter(|id| valid(*id));
-        if node.is_some() {
-            count += 1;
-        }
-        filed.push((s.id, node));
-    }
-    store.apply_categorisation(&filed)?;
-    Ok(count)
-}
-
 // ---- coherence review (tier 2) ------------------------------------------------------------
 
 /// One review/reorganisation action; `kind` says which fields matter.
@@ -2282,7 +2170,6 @@ mod tests {
     fn user_name_reaches_every_name_aware_system_prompt() {
         for sys in [
             INTERPRET_SYSTEM,
-            CATEGORISE_SYSTEM,
             REVIEW_SYSTEM,
             crate::hotword::COMMAND_SYSTEM,
         ] {
@@ -2316,6 +2203,7 @@ mod tests {
 
     use super::*;
     use oats_core::Change;
+    use oats_core::TranscriptRow;
 
     fn row(id: i64, start_ms: i64, text: &str) -> TranscriptRow {
         TranscriptRow {
@@ -2912,35 +2800,6 @@ mod tests {
     }
 
     #[test]
-    fn categorisation_request_and_apply() {
-        let (s, tree, chunk) = seeded();
-        let work = s.categories().unwrap()[0].id;
-        let req = categorise_request(&tree, &chunk.segments, &Local::now(), Some("haiku".into()));
-        assert!(
-            req.user_prompt
-                .contains(&format!("#{} [", chunk.segments[0].id))
-        );
-        assert_eq!(req.system_prompt, CATEGORISE_SYSTEM);
-        let cat: Categorisation = serde_json::from_value(json!({"items": [
-            {"segment_id": chunk.segments[0].id, "node_id": work},
-            {"segment_id": chunk.segments[1].id, "node_id": 4242},
-            {"segment_id": 777, "node_id": work}
-        ]}))
-        .unwrap();
-        let n = apply_categorisation(&s, &tree, &chunk.segments, &cat).unwrap();
-        assert_eq!(n, 1);
-        assert_eq!(s.uncategorised_segments(10).unwrap().len(), 0);
-        assert_eq!(
-            s.segment(chunk.segments[0].id).unwrap().unwrap().node_id,
-            Some(work)
-        );
-        assert_eq!(
-            s.segment(chunk.segments[1].id).unwrap().unwrap().node_id,
-            None
-        );
-    }
-
-    #[test]
     fn reorganise_does_not_record_moves_or_merges_into_a_nodes_own_subtree() {
         let (s, _, _) = seeded();
         let work = s.categories().unwrap()[0].id;
@@ -3432,12 +3291,6 @@ mod tests {
             req.user_prompt.contains("] Priya: And I review"),
             "{}",
             req.user_prompt
-        );
-        let cat = categorise_request_with(&tree, &chunk.segments, &Local::now(), None, &map);
-        assert!(
-            cat.user_prompt.contains("] them 3: Sure"),
-            "{}",
-            cat.user_prompt
         );
         assert!(INTERPRET_SYSTEM.contains("`them 2:`"));
         assert!(
