@@ -1183,6 +1183,14 @@ VENDORED.md's list of our modifications current. Attribution: `THIRD_PARTY.md`.
 Stateful VAD (drop the context re-feed): done 2026-10-28, see `vendor/fluidaudio-rs/VENDORED.md`.
 Performance notes: `docs/performance-2026-10-28.md`.
 
+Organisation (from `docs/organisation-review-2026-12.md`, proposals 5–11, not built; 1–4 landed
+2026-12-13): a code guard so a long known call is never marked low-signal; "· yours" on
+user-created projects in the interpreter's tree; learning a series' weekday + time slot from the
+user's moves (schema v13) and pre-filing the next call in that slot; the 40 most used tags in the
+interpret prompt so tags get reused; a pure duplicate-name pass before reorganise; dropping or
+narrowing segment categorisation (tier 0) to what the interpreter leaves unfiled; the node
+`created_at = 0` bug. Deliberately not: minimum-notes or stale-archive rules before ~40 projects.
+
 Brain: undo for node merges (recorded, not reversible yet), reminders that notify outside
 the window (macOS notifications; today they pop up in the window only), a week-start pref
 for the calendar, drag to reorder undated todos (`position` exists), prompt editing without
