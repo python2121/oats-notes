@@ -1223,6 +1223,11 @@ Organisation (from `docs/organisation-review-2026-12.md`; proposals 1–8 and 10
 and a UI for the learned slots. Deliberately not: minimum-notes or stale-archive rules before
 ~40 projects.
 
+UI: hovering a transcript row's timestamp should show the full date and time, not the time
+alone; and every hover on text that leads to the transcript (calendar chips and day-panel rows,
+todo text, a note's "Show in transcript" links, search hits) should show the line's date and
+time (`timefmt`, one shared helper).
+
 Brain: undo for node merges (recorded, not reversible yet), reminders that notify outside
 the window (macOS notifications; today they pop up in the window only), a week-start pref
 for the calendar, drag to reorder undated todos (`position` exists), prompt editing without
