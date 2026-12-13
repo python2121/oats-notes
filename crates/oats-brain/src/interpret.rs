@@ -155,6 +155,10 @@ pub fn render_tree(nodes: &[Node], usage: Option<&[(i64, i64, i64)]>) -> String 
             }
         }
         out.push(')');
+        // the user's own projects / topics: deliberate homes (often their name for a series)
+        if n.created_by == Origin::User && n.kind != NodeKind::Category {
+            out.push_str(" · yours");
+        }
         if !n.description.is_empty() {
             out.push_str(" — ");
             out.push_str(&n.description);
@@ -2308,6 +2312,30 @@ mod tests {
             segments: vec![a, b],
         };
         (s, tree, chunk)
+    }
+
+    #[test]
+    fn the_users_own_projects_are_marked_yours_in_the_tree() {
+        let s = Store::open_in_memory().unwrap();
+        let work = s.categories().unwrap()[0].id;
+        s.add_node(
+            Some(work),
+            NodeKind::Project,
+            "Finance Team",
+            "",
+            Origin::User,
+        )
+        .unwrap();
+        s.add_node(Some(work), NodeKind::Project, "Commerce", "", Origin::Auto)
+            .unwrap();
+        let tree = s.nodes().unwrap();
+        let t = render_tree(&tree, None);
+        assert!(t.contains("Finance Team (project) · yours"), "{t}");
+        assert!(!t.contains("Commerce (project) · yours"), "{t}");
+        assert!(!t.contains("Work (category) · yours"), "{t}");
+        for p in [INTERPRET_SYSTEM, REVIEW_SYSTEM, REORGANISE_SYSTEM] {
+            assert!(p.contains("· yours"));
+        }
     }
 
     #[test]
