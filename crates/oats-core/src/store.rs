@@ -600,7 +600,7 @@ pub struct Store {
     conn: rusqlite::Connection,
 }
 
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 /// At most this many tags in a search's Tags section.
 pub const TAG_LIMIT: usize = 40;
@@ -1241,6 +1241,13 @@ impl Store {
                 conn.execute_batch(SCHEMA)?;
                 conn.execute_batch(SCHEMA_REST)?;
             }
+            Some(12) => {
+                // v12 → v13 is the series slots: `node_slots`, added by `ensure_slots_schema`
+                // below
+                log::info!("migrating the database from schema 12 to {SCHEMA_VERSION}");
+                conn.execute_batch(SCHEMA)?;
+                conn.execute_batch(SCHEMA_REST)?;
+            }
             Some(5) => {
                 // v5 → v6 is the event re-key + orphan cleanup, `migrate_event_keys` below
                 log::info!("migrating the database from schema 5 to {SCHEMA_VERSION}");
@@ -1262,6 +1269,7 @@ impl Store {
         Self::ensure_speakers_schema(conn)?;
         Self::ensure_voices_schema(conn)?;
         Self::ensure_speaker_sure_column(conn)?;
+        Self::ensure_slots_schema(conn)?;
         if from_version.is_some_and(|v| v < 6) {
             Self::migrate_event_keys(conn)?;
         }
@@ -2245,6 +2253,11 @@ impl Store {
             [from, into],
         )?;
         self.refile_items(from, Some(into))?;
+        // the merged-away node's series slot goes to the survivor unless it has its own
+        tx.execute(
+            "UPDATE OR IGNORE node_slots SET node_id = ?2 WHERE node_id = ?1",
+            [from, into],
+        )?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", [from])?;
         tx.commit()?;
         Ok(())
@@ -2528,6 +2541,8 @@ impl Store {
                 return Ok(false);
             }
             s.set_episode_node(id, Some(node_id))?;
+            // a call filed by hand teaches its project the weekly slot (store_slots.rs)
+            s.learn_slot_from_move(id, node_id, now)?;
             s.record_change(
                 None,
                 "episode_move",
@@ -5424,6 +5439,10 @@ pub use speakers::{centroid_from_blob, centroid_to_blob};
 #[path = "store_voices.rs"]
 mod voices;
 pub use voices::{Correction, LineScope, LinesCorrection, SpeakerTarget};
+// v13: series slots (`node_slots`) — the weekly slot a standing meeting keeps.
+#[path = "store_slots.rs"]
+mod slots;
+pub use slots::{NodeSlot, SLOT_TOLERANCE_MIN, local_slot_of};
 
 pub use media::{
     EPISODE_CONVERSATION, EPISODE_MEDIA, MEDIA_COLLAPSE_MS, MediaEntry, Relabel, collapse_plays,

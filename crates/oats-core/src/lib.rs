@@ -49,7 +49,7 @@ pub use segmenter::{Segment, Segmenter, SegmenterConfig};
 pub use speakers::{Assignment, NameSource, Speaker, SpeakerBook, SpeakerEntry, speaker_label};
 pub use store::{
     ActionItem, BrainRun, Change, Correction, Decision, Episode, EpisodeContent, Event, LineScope,
-    LinesCorrection, NewEvent, NewTodo, Node, NodeKind, Note, NoteItem, Origin, RunOutcome,
-    SearchResults, Session, SpeakerTarget, Store, StoreError, Todo, TodoFilter, TodoState,
-    TranscriptPurge, TranscriptRow, View, home_names, strip_title_prefix,
+    LinesCorrection, NewEvent, NewTodo, Node, NodeKind, NodeSlot, Note, NoteItem, Origin,
+    RunOutcome, SearchResults, Session, SpeakerTarget, Store, StoreError, Todo, TodoFilter,
+    TodoState, TranscriptPurge, TranscriptRow, View, home_names, strip_title_prefix,
 };

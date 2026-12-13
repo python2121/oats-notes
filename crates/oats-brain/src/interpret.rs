@@ -344,6 +344,10 @@ pub struct Interpretation {
     /// Voices the conversation names (see the prompt's speaker rule).
     #[serde(default)]
     pub speakers: Vec<ProposedSpeaker>,
+    /// Why the note is filed somewhere else than the series slot's project the prompt
+    /// pre-filed it under (null otherwise). Without one the slot's filing stands.
+    #[serde(default)]
+    pub filing_reason: Option<String>,
 }
 
 fn nullable(ty: &str) -> Value {
@@ -450,10 +454,14 @@ pub fn interpret_schema() -> Value {
                     "required": ["label", "name", "confidence", "reason"],
                     "additionalProperties": false
                 }
+            },
+            "filing_reason": {
+                "type": ["string", "null"],
+                "description": "only when a `slot:` hint pre-filed the call and you file it elsewhere: why"
             }
         },
         "required": ["title", "summary", "low_signal", "node_id", "new_project", "new_topic",
-                     "decisions", "action_items", "topics", "events", "speakers"],
+                     "decisions", "action_items", "topics", "events", "speakers", "filing_reason"],
         "additionalProperties": false
     })
 }
@@ -547,6 +555,10 @@ pub fn meeting_hint(chunk: &Chunk) -> &'static str {
 /// not matched by link — that made every Teams call "the same meeting" — but by its weekly
 /// slot instead ([`series_slot_hint`]).
 pub fn series_hint(store: &Store, tree: &[Node], chunk: &Chunk) -> String {
+    // a learned weekly slot decides first: the call is pre-filed under its project
+    if let Some(f) = slot_filing(store, tree, chunk) {
+        return slot_hint(&f);
+    }
     let Some(key) = chunk.meeting_key() else {
         return String::new();
     };
@@ -591,6 +603,53 @@ pub fn series_hint(store: &Store, tree: &[Node], chunk: &Chunk) -> String {
     }
     s.push('\n');
     s
+}
+
+/// A call pre-filed by a learned series slot ([`Store::slot_at`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlotFiling {
+    pub slot: oats_core::NodeSlot,
+    pub node: Node,
+}
+
+/// The learned series slot a call chunk falls in: a known meeting (not media) whose first
+/// meeting-stamped `them:` line starts within a project's / topic's weekly slot. `None`
+/// otherwise.
+pub fn slot_filing(store: &Store, tree: &[Node], chunk: &Chunk) -> Option<SlotFiling> {
+    if !chunk.has_known_meeting() || chunk.media_key().is_some() {
+        return None;
+    }
+    let start = chunk
+        .segments
+        .iter()
+        .filter(|s| s.echo_of.is_none() && crate::episodes::meeting_key(s).is_some())
+        .map(|s| s.started_at)
+        .min()?;
+    let slot = store.slot_at(start).ok().flatten()?;
+    let node = tree
+        .iter()
+        .find(|n| n.id == slot.node_id && !n.archived)?
+        .clone();
+    Some(SlotFiling { slot, node })
+}
+
+/// The hint for a call pre-filed by its slot.
+pub fn slot_hint(f: &SlotFiling) -> String {
+    let confirmed = match f.slot.confirmations {
+        0 => String::new(),
+        1 => " and left there once since".to_owned(),
+        n => format!(" and left there {n} times since"),
+    };
+    format!(
+        "# Series slot\n\nslot: this call is filed under [{id}] {name} by its weekly slot \
+         ({when}: the user filed this standing meeting there{confirmed}). Keep `node_id` = \
+         {id}. Override only with a stated reason: if the transcript plainly shows a different \
+         meeting, file it where it belongs and say why in `filing_reason`; otherwise leave \
+         `filing_reason` null.\n\n",
+        id = f.node.id,
+        name = f.node.name.replace('\n', " "),
+        when = f.slot.describe(),
+    )
 }
 
 /// How many earlier weeks [`series_slot_hint`] looks back.
@@ -1243,11 +1302,37 @@ fn apply_interpretation_in_tx(
         Some(p) if media.is_none() && store.episode_filed_by_user(p.id)? => Some(p.node_id),
         _ => None,
     };
-    let (node_id, new_nodes) = match (&media, pinned) {
+    // a call in a learned weekly slot is pre-filed under the slot's project; the model's
+    // other filing stands only with a stated reason
+    let slot = match (&media, pinned) {
+        (None, None) => slot_filing(store, tree, chunk),
+        _ => None,
+    };
+    let reason = interp
+        .filing_reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    let (node_id, new_nodes) = match (&media, pinned, &slot) {
         // a media episode never creates projects and has no node: the Media view
-        (Some(_), _) => (None, Vec::new()),
-        (None, Some(node)) => (node, Vec::new()),
-        (None, None) => resolve_node(store, tree, interp, max_new_nodes)?,
+        (Some(_), _, _) => (None, Vec::new()),
+        (None, Some(node), _) => (node, Vec::new()),
+        (None, None, Some(f)) => {
+            let elsewhere = interp.new_project.is_some()
+                || interp.new_topic.is_some()
+                || interp.node_id.is_some_and(|n| n != f.node.id);
+            if elsewhere && reason.is_some() {
+                log::info!(
+                    "interpret: a call in node {}'s weekly slot filed elsewhere by the model, with a reason",
+                    f.node.id
+                );
+                log::debug!("slot override reason: {}", reason.unwrap_or_default());
+                resolve_node(store, tree, interp, max_new_nodes)?
+            } else {
+                (Some(f.node.id), Vec::new())
+            }
+        }
+        (None, None, None) => resolve_node(store, tree, interp, max_new_nodes)?,
     };
     for n in &new_nodes {
         store.record_change(
@@ -1318,6 +1403,12 @@ fn apply_interpretation_in_tx(
         store.set_episode_kind(episode_id, EPISODE_MEDIA)?;
     }
     store.mark_segments_interpreted(&chunk.segment_ids(), episode_id, now_ms)?;
+    // filed by its slot: the slot's last filing (a confirmation when the previous one stayed)
+    if let Some(f) = &slot
+        && node_id == Some(f.node.id)
+    {
+        store.note_slot_filing(f.node.id, episode_id, now_ms)?;
+    }
     // a re-interpretation (the episode was reset): events the dead episode produced from these
     // segments become this episode's, so the drop below also covers them
     store.adopt_orphan_events(episode_id, &chunk.segment_ids())?;

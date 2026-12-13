@@ -450,3 +450,134 @@ fn a_call_with_a_landing_page_link_is_matched_by_its_weekly_slot_not_by_the_link
     };
     assert!(interpret::series_hint(&f.s, &tree, &lone).is_empty());
 }
+
+/// The weekly slot learned from the user's hand move pre-files the next call: the hint says
+/// so, a different filing without a reason is overruled (and proposes no project), one with
+/// a reason is applied, and a filing left alone confirms the slot.
+#[test]
+fn a_learned_weekly_slot_pre_files_the_next_call() {
+    let f = fixture();
+    let sid = f.s.begin_session(0, "e").unwrap();
+    let call = |day: u32, h: u32, m: u32| {
+        let t = local_ms(day, h, m, 0);
+        let r =
+            f.s.insert_segment_from(
+                sid,
+                t,
+                t + 4_000,
+                "them talking",
+                None,
+                AudioSourceKind::System,
+                None,
+            )
+            .unwrap();
+        f.s.set_segment_media(
+            r.id,
+            Some(MediaClass::Meeting),
+            Some("https://teams.cloud.microsoft/"),
+        )
+        .unwrap();
+        let row = f.s.segment(r.id).unwrap().unwrap();
+        Chunk {
+            started_at: row.started_at,
+            ended_at: row.ended_at,
+            segments: vec![row],
+        }
+    };
+    let interp = |node: Option<i64>, new_project: bool, reason: Option<&str>| {
+        interpret::parse_interpretation(&serde_json::json!({
+            "title": "Status round", "summary": "- status", "low_signal": false,
+            "node_id": node,
+            "new_project": if new_project {
+                serde_json::json!({"parent_id": f.work, "name": "Weekly status", "description": ""})
+            } else { serde_json::Value::Null },
+            "new_topic": null, "decisions": [], "action_items": [], "topics": [],
+            "events": [], "speakers": [], "filing_reason": reason
+        }))
+        .unwrap()
+    };
+    let apply = |chunk: &Chunk, i: &Interpretation, now: i64| {
+        let tree = f.s.nodes().unwrap();
+        apply_interpretation(&f.s, &tree, chunk, i, None, "sonnet", None, None, 3, now)
+            .unwrap()
+            .episode
+    };
+    // Tuesday 20 Oct, 10:00: the brain filed the call under Commerce, the user moved it
+    let first = apply(&call(20, 10, 0), &interp(Some(f.commerce), false, None), 1);
+    assert_eq!(first.node_id, Some(f.commerce));
+    assert!(f.s.move_episode(first.id, f.devcall, 2).unwrap());
+    let slot = f.s.node_slot(f.devcall).unwrap().unwrap();
+    assert_eq!(slot.describe(), "Tuesdays around 10:00");
+
+    // a week later at 10:08: the hint pre-files it
+    let next = call(27, 10, 8);
+    let tree = f.s.nodes().unwrap();
+    let hint = interpret::series_hint(&f.s, &tree, &next);
+    assert!(hint.contains("slot:"), "{hint}");
+    assert!(
+        hint.contains(&format!("[{}] Development team call", f.devcall)),
+        "{hint}"
+    );
+    assert!(INTERPRET_SYSTEM.contains("filing_reason"));
+    assert!(
+        interpret_schema()["required"]
+            .to_string()
+            .contains("filing_reason")
+    );
+    // the model files it under Commerce with no reason, and proposes nothing: the slot wins
+    let nodes = f.s.nodes().unwrap().len();
+    let e = apply(&next, &interp(Some(f.commerce), true, None), 3);
+    assert_eq!(e.node_id, Some(f.devcall));
+    assert_eq!(f.s.nodes().unwrap().len(), nodes, "no project proposed");
+
+    // the week after, the previous slot filing was left alone: a confirmation; this time the
+    // model has a reason for Commerce, which is applied
+    // Tuesday 3 Nov, 10:02 (after the DST change: the slot is local wall-clock time)
+    let later = {
+        let t = Local
+            .with_ymd_and_hms(2026, 11, 3, 10, 2, 0)
+            .earliest()
+            .unwrap()
+            .timestamp_millis();
+        let r =
+            f.s.insert_segment_from(
+                sid,
+                t,
+                t + 4_000,
+                "them",
+                None,
+                AudioSourceKind::System,
+                None,
+            )
+            .unwrap();
+        f.s.set_segment_media(
+            r.id,
+            Some(MediaClass::Meeting),
+            Some("https://teams.cloud.microsoft/"),
+        )
+        .unwrap();
+        let row = f.s.segment(r.id).unwrap().unwrap();
+        Chunk {
+            started_at: row.started_at,
+            ended_at: row.ended_at,
+            segments: vec![row],
+        }
+    };
+    let e3 = apply(
+        &later,
+        &interp(
+            Some(f.commerce),
+            false,
+            Some("a one-off Commerce pricing call"),
+        ),
+        4,
+    );
+    assert_eq!(e3.node_id, Some(f.commerce));
+    // …and it did not count as a slot filing
+    let slot = f.s.node_slot(f.devcall).unwrap().unwrap();
+    assert_eq!((slot.confirmations, slot.last_episode_id), (0, Some(e.id)));
+    let e4 = apply(&later, &interp(None, false, None), 5);
+    assert_eq!(e4.node_id, Some(f.devcall));
+    let slot = f.s.node_slot(f.devcall).unwrap().unwrap();
+    assert_eq!((slot.confirmations, slot.last_episode_id), (1, Some(e4.id)));
+}

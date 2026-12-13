@@ -631,7 +631,24 @@ scheduler, all platform-neutral, all testable without the CLI (a fake `claude` s
   (`episodes::meeting_key_is_specific`: path empty or `/`, e.g. Teams' landing URL
   `https://teams.cloud.microsoft/`, shared by every Teams call; or no URL) is never a series
   key: `interpret::series_slot_hint` lists instead the real notes from the same local weekday
-  and time (± 20 min) on each of the last 4 weeks as `series: maybe`. **Hand filing is
+  and time (± 20 min) on each of the last 4 weeks as `series: maybe`. **Learned series slots
+  (schema v13, `store_slots.rs`)**: when the user moves a call (a note with meeting-stamped
+  system lines; `Store::episode_call_start`) into a project / topic by hand
+  (`Store::move_episode` → `learn_slot_from_move`, logged at info), the node learns the weekly
+  slot of the call's first meeting line (`node_slots`: local weekday 0 = Monday, local
+  minutes, `SLOT_TOLERANCE_MIN` = 20; one slot per node; the latest filing wins — other nodes'
+  overlapping slots go; a call moved onto a bare category only clears them). A later call
+  starting in a slot (`Store::slot_at`, nearest; archived nodes ignored;
+  `interpret::slot_filing`) is PRE-FILED: `series_hint` returns `interpret::slot_hint` ("slot:
+  this call is filed under [id] X by its weekly slot … override only with a stated reason")
+  instead of the link / weekly-slot hints, and `apply_interpretation` files it under X unless
+  the model returns another node / new project AND a non-empty `filing_reason` (a nullable
+  field in the interpret schema), which is applied and logged at info (the reason at debug).
+  A slot filing that stands calls `Store::note_slot_filing`: when the slot's previous filing
+  (`last_episode_id`) is still under X, `confirmations` + 1 (shown in the hint). A hand-filed
+  note's pin beats the slot; `merge_nodes` hands the merged-away node's slot to the survivor
+  when it has none; deleting a node drops its slot (`ON DELETE CASCADE`). The UI's ⌘Z of a
+  move does not unlearn a slot (the next hand move re-teaches it). **Hand filing is
   final**: `Store::episode_filed_by_user` (the newest not-undone `episode_move` put the note
   where it is now) — a revision keeps that node and proposes no project, and the review's
   `set_node` skips it. **Review guards** (`apply_review_full` → `ReviewOutcome`): placeholder
@@ -1110,7 +1127,7 @@ nested transaction (`Store::with_savepoint`; outermost `BEGIN IMMEDIATE`, inner 
 `SAVEPOINT`, rolled back on error or panic). `episodes.id` is `AUTOINCREMENT` (an older table
 is rebuilt in place on open, same schema version), so a reset or merged episode's id is never
 handed to a later episode that would adopt its events.
-Schema version 12 (`meta.schema_version`; v12 added `segments.speaker_sure` (see Speakers); v11 added `segment_voices` (each line's own
+Schema version 13 (`meta.schema_version`; v13 added `node_slots` (a project's weekly series slot, `ensure_slots_schema`; a v12 binary refuses v13: `SchemaTooNew`) — see The brain ▸ Learned series slots —, v12 added `segments.speaker_sure` (see Speakers); v11 added `segment_voices` (each line's own
 speaker embedding, 30 days) and v10 `speakers` + `segments.speaker_id` — see "Speakers" —, v9 removed the Media category — see "Media on the
 system lane" —, v7/v8 added the media tables, v6 re-keyed events; v5 added `episodes.user_edited_at`; a v1 file is migrated on open — `categories` become
 the root `nodes` with the same ids, `segments` is rebuilt — a v2 file gets two columns

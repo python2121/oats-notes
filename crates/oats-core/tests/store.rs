@@ -138,7 +138,7 @@ fn migrates_a_realistic_v1_file_keeping_every_row_and_id() -> R {
     let v1 = write_v1(&path);
 
     let s = Store::open(&path)?;
-    assert_eq!(s.meta("schema_version")?.as_deref(), Some("12"));
+    assert_eq!(s.meta("schema_version")?.as_deref(), Some("13"));
 
     // categories became root nodes with the same ids, in position order; nothing re-seeded
     let cats = s.categories()?;
@@ -1287,16 +1287,16 @@ fn a_v9_database_gains_speakers_and_a_newer_one_is_refused()
         )?;
     }
     let s = Store::open(&path)?;
-    assert_eq!(s.meta("schema_version")?.as_deref(), Some("12"));
+    assert_eq!(s.meta("schema_version")?.as_deref(), Some("13"));
     assert!(s.speakers()?.is_empty());
     let rows = s.segments_between(0, 10_000)?;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].speaker_id, None);
-    s.set_meta("schema_version", "13")?;
+    s.set_meta("schema_version", "14")?;
     drop(s);
     assert!(matches!(
         Store::open(&path),
-        Err(oats_core::StoreError::SchemaTooNew(13))
+        Err(oats_core::StoreError::SchemaTooNew(14))
     ));
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
@@ -1323,7 +1323,7 @@ fn a_v10_database_gains_line_voices_and_a_v10_build_would_refuse_it()
         )?;
     }
     let s = Store::open(&path)?;
-    assert_eq!(s.meta("schema_version")?.as_deref(), Some("12"));
+    assert_eq!(s.meta("schema_version")?.as_deref(), Some("13"));
     assert!(s.segment_voice(seg)?.is_none());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
@@ -1337,12 +1337,57 @@ fn a_v10_database_gains_line_voices_and_a_v10_build_would_refuse_it()
     assert!(s.segment_voice(seg)?.is_some());
     s.delete_segment(seg)?;
     assert!(s.segment_voice(seg)?.is_none());
-    // a v10 build (SCHEMA_VERSION 10) refuses a v11 file exactly like this one refuses v13
-    s.set_meta("schema_version", "13")?;
+    // a v10 build (SCHEMA_VERSION 10) refuses a v11 file exactly like this one refuses v14
+    s.set_meta("schema_version", "14")?;
     drop(s);
     assert!(matches!(
         Store::open(&path),
-        Err(oats_core::StoreError::SchemaTooNew(13))
+        Err(oats_core::StoreError::SchemaTooNew(14))
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn a_v12_database_gains_series_slots_and_a_v12_build_would_refuse_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("oats-v12-slots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("oats.sqlite");
+    let project = {
+        let s = Store::open(&path)?;
+        let work = s.categories()?[0].id;
+        s.add_node(
+            Some(work),
+            NodeKind::Project,
+            "Eng call",
+            "",
+            oats_core::Origin::User,
+        )?
+        .id
+    };
+    {
+        // make it look like a v12 file: no node_slots table
+        let c = rusqlite::Connection::open(&path)?;
+        c.execute_batch(
+            "DROP TABLE node_slots;
+             UPDATE meta SET value = '12' WHERE key = 'schema_version';",
+        )?;
+    }
+    let s = Store::open(&path)?;
+    assert_eq!(s.meta("schema_version")?.as_deref(), Some("13"));
+    assert!(s.node_slots()?.is_empty());
+    assert!(s.set_node_slot(project, 0, 1)?.is_some());
+    assert_eq!(s.node_slots()?.len(), 1);
+    // deleting the node takes its slot (foreign keys are on for a file connection)
+    s.delete_node(project)?;
+    assert!(s.node_slots()?.is_empty());
+    // a v12 build (SCHEMA_VERSION 12) refuses a v13 file exactly like this one refuses v14
+    s.set_meta("schema_version", "14")?;
+    drop(s);
+    assert!(matches!(
+        Store::open(&path),
+        Err(oats_core::StoreError::SchemaTooNew(14))
     ));
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
