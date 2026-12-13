@@ -356,17 +356,11 @@ fn media_row(
         match tex {
             Some(tex) => {
                 egui::Image::new((tex.id(), THUMB_SIZE))
-                    .corner_radius(4.0)
+                    .corner_radius(6.0)
                     .paint_at(ui, slot);
             }
             None => {
-                painter.rect(
-                    slot,
-                    4.0,
-                    t.field,
-                    egui::Stroke::new(1.0, t.button_border),
-                    egui::StrokeKind::Inside,
-                );
+                painter.rect_filled(slot, 6.0, t.inset);
                 painter.text(
                     slot.center(),
                     Align2::CENTER_CENTER,

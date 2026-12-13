@@ -439,7 +439,7 @@ pub fn transcript_list(
                         ui.add_space(14.0);
                         ui.label(
                             egui::RichText::new(heading)
-                                .font(crate::theme::font_medium(ui.ctx(), 13.5))
+                                .font(crate::theme::font_medium(ui.ctx(), 14.0))
                                 .color(t.text),
                         );
                     });

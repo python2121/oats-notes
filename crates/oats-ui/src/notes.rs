@@ -1461,7 +1461,7 @@ pub(crate) fn episode_card(
         fill,
         egui::Shape::rect_filled(
             rect,
-            6.0,
+            10.0,
             t.inset.gamma_multiply(if e.low_signal { 0.5 } else { 1.0 }),
         ),
     );
@@ -1736,10 +1736,10 @@ fn edit_card(
         egui::pos2(right - 6.0, inner.rect.bottom()),
     );
     ui.painter()
-        .set(fill, egui::Shape::rect_filled(rect, 6.0, t.inset));
+        .set(fill, egui::Shape::rect_filled(rect, 10.0, t.inset));
     ui.painter().rect_stroke(
         rect,
-        6.0,
+        10.0,
         egui::Stroke::new(1.0, t.accent_alpha(0.6)),
         egui::StrokeKind::Inside,
     );
@@ -1769,7 +1769,7 @@ fn focus_card(ui: &mut egui::Ui, t: &Tokens, state: &mut NotesState, id: i64, re
         return;
     }
     ui.painter()
-        .rect_filled(rect, 6.0, t.accent_alpha(0.28 * left as f32));
+        .rect_filled(rect, 10.0, t.accent_alpha(0.28 * left as f32));
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(33));
 }
@@ -1922,7 +1922,7 @@ pub fn node_view(
                 ui.add(
                     egui::Label::new(
                         RichText::new(node_path(nodes, node.id))
-                            .font(crate::theme::font_medium(ui.ctx(), 16.0))
+                            .font(crate::theme::font_medium(ui.ctx(), 20.0))
                             .color(t.text),
                     )
                     .wrap(),

@@ -467,10 +467,18 @@ pub fn sidebar_panel(
     let t = Tokens::get(ui.ctx());
     let mut actions = Vec::new();
 
-    // header: the "hide sidebar" icon, right-aligned, so the panel can be closed without the menu
+    // the app's mark: a rounded oat-coloured tile with a waveform, the name beside it, and
+    // the "hide sidebar" icon right-aligned, so the panel can be closed without the menu
     ui.horizontal(|ui| {
-        ui.set_height(26.0);
-        group_label(ui, &t, "Views");
+        ui.set_height(30.0);
+        ui.add_space(8.0);
+        brand_mark(ui, &t);
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new("OatsNotes")
+                .font(crate::theme::font_medium(ui.ctx(), 13.0))
+                .color(t.text),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(2.0);
             if header_icon(ui, HeaderIcon::HideSidebar)
@@ -484,6 +492,11 @@ pub fn sidebar_panel(
                 actions.push(SidebarAction::ToggleSidebar);
             }
         });
+    });
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.set_height(18.0);
+        group_label(ui, &t, "Views");
     });
     for (label, v) in VIEW_ROWS {
         let resp = hover_row(
@@ -846,9 +859,9 @@ fn episode_row(
     let p = ui.painter();
     let fill_rect = rect.shrink2(vec2(2.0, 1.0));
     if selected {
-        p.rect_filled(fill_rect, 4.0, t.accent_alpha(0.35));
+        p.rect_filled(fill_rect, 6.0, t.accent_alpha(0.2));
     } else if resp.hovered() || resp.context_menu_opened() {
-        p.rect_filled(fill_rect, 4.0, t.hover);
+        p.rect_filled(fill_rect, 6.0, t.hover);
     }
     let text_x = 12.0 + depth as f32 * 14.0 + 12.0;
     let d = p.layout_no_wrap(date, t.font(10.5), date_col);
@@ -872,6 +885,29 @@ fn episode_row(
         title_col,
     );
     resp
+}
+
+/// The app's mark: an 18 pt rounded tile in the highlight colour with four waveform bars.
+fn brand_mark(ui: &mut egui::Ui, t: &Tokens) {
+    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter();
+    p.rect_filled(rect, 5.0, t.highlight);
+    let ink = if t.dark {
+        t.canvas
+    } else {
+        egui::Color32::WHITE
+    };
+    let c = rect.center();
+    for (i, h) in [4.0_f32, 8.0, 11.0, 6.0].iter().enumerate() {
+        let x = c.x - 4.5 + i as f32 * 3.0;
+        p.line_segment(
+            [pos2(x, c.y - h / 2.0), pos2(x, c.y + h / 2.0)],
+            Stroke::new(1.6, ink),
+        );
+    }
 }
 
 fn group_label(ui: &mut egui::Ui, t: &Tokens, text: &str) {
@@ -911,9 +947,9 @@ fn hover_row(
     let p = ui.painter();
     let fill_rect = rect.shrink2(vec2(2.0, 1.0));
     if selected {
-        p.rect_filled(fill_rect, 4.0, t.accent_alpha(0.35));
+        p.rect_filled(fill_rect, 6.0, t.accent_alpha(0.2));
     } else if resp.hovered() || resp.context_menu_opened() {
-        p.rect_filled(fill_rect, 4.0, t.hover);
+        p.rect_filled(fill_rect, 6.0, t.hover);
     }
     let indent = 12.0 + depth as f32 * 14.0;
     let text_x = if depth > 0 || disclosure.is_some() {

@@ -281,7 +281,7 @@ pub fn todos_view(
         ui.add_space(14.0);
         ui.label(
             RichText::new("Todos")
-                .font(crate::theme::font_medium(ui.ctx(), 15.0))
+                .font(crate::theme::font_medium(ui.ctx(), 20.0))
                 .color(t.text),
         );
         ui.add_space(6.0);

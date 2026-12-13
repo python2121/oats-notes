@@ -4202,14 +4202,14 @@ impl OatsApp {
 
     fn status_line(&self, ui: &egui::Ui, t: &Tokens, rect: Rect) {
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, t.inset);
+        p.rect_filled(rect, 0.0, t.chrome);
         let left = self.status_text();
         let (right, col) = match (&self.warning, &self.last_command) {
             (Some(w), _) => (w.as_str(), t.danger.gamma_multiply(0.9)),
             (None, Some(c)) => (c.as_str(), t.accent.gamma_multiply(0.9)),
             (None, None) => ("", t.text_tertiary),
         };
-        let font = t.mono(9.5);
+        let font = t.font(10.5);
         let full_w = |text: &str| {
             p.layout_no_wrap(text.to_owned(), font.clone(), col)
                 .size()
@@ -4508,30 +4508,18 @@ fn pill(ui: &mut egui::Ui, t: &Tokens, label: &str, on: bool, enabled: bool) -> 
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let radius = rect.height() / 2.0;
-        let (fill, border) = if on {
-            (
-                t.accent_alpha(if resp.hovered() { 0.28 } else { 0.2 }),
-                t.accent_alpha(0.6),
-            )
+        let fill = if on {
+            t.accent_alpha(if resp.hovered() { 0.3 } else { 0.22 })
         } else if !enabled {
-            (
-                t.button.gamma_multiply(0.6),
-                t.button_border.gamma_multiply(0.6),
-            )
+            t.button.gamma_multiply(0.5)
         } else if resp.is_pointer_button_down_on() {
-            (t.pressed, t.button_border)
+            t.pressed
         } else if resp.hovered() {
-            (t.hover, t.button_border)
+            t.hover
         } else {
-            (t.button, t.button_border)
+            t.button
         };
-        p.rect(
-            rect,
-            radius,
-            fill,
-            egui::Stroke::new(1.0, border),
-            egui::StrokeKind::Inside,
-        );
+        p.rect_filled(rect, radius, fill);
         p.galley(rect.center() - galley.size() / 2.0, galley, text_col);
     }
     resp

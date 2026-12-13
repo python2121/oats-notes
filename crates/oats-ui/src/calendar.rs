@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
-use egui::{Align2, Rect, RichText, Sense, Stroke, pos2, vec2};
+use egui::{Align2, Rect, RichText, Sense, pos2, vec2};
 use oats_core::{Event, MediaClass, MediaPlay, Node, Todo};
 
 use crate::notes::{chip, chip_max, node_path};
@@ -279,7 +279,7 @@ fn header(
         }
         ui.label(
             RichText::new(month.format("%B %Y").to_string())
-                .font(crate::theme::font_medium(ui.ctx(), 15.0))
+                .font(crate::theme::font_medium(ui.ctx(), 20.0))
                 .color(t.text),
         );
         if arrow(ui, "›", "Next month") {
@@ -322,41 +322,37 @@ fn day_cell(
         state.selected = Some(day);
     }
     let p = ui.painter().clone();
-    let inner = cell.shrink(1.0);
+    let inner = cell.shrink(1.5);
+    // cells are tiles a step above the canvas (no grid lines); the days outside the month
+    // sit on the canvas itself; today's number is a filled accent disc
     let fill = if look.selected {
-        t.accent_alpha(0.12)
+        t.accent_alpha(0.16)
     } else if !look.in_month {
-        t.inset
-    } else if resp.hovered() {
-        t.hover.gamma_multiply(0.5)
-    } else {
         t.canvas
+    } else if resp.hovered() {
+        t.hover.gamma_multiply(0.7)
+    } else {
+        t.chrome
     };
-    p.rect_filled(inner, 4.0, fill);
-    p.rect_stroke(
-        inner,
-        4.0,
-        Stroke::new(1.0, t.divider),
-        egui::StrokeKind::Inside,
-    );
-    if look.today {
-        p.rect_stroke(
-            inner,
-            4.0,
-            Stroke::new(1.5, t.accent),
-            egui::StrokeKind::Inside,
-        );
-    }
+    p.rect_filled(inner, 6.0, fill);
     let num_col = match (look.today, look.in_month) {
-        (true, _) => t.accent,
+        (true, _) => t.canvas,
         (false, true) => t.text_secondary,
         (false, false) => t.text_disabled,
     };
+    let num_at = pos2(inner.left() + 12.0, inner.top() + 11.0);
+    if look.today {
+        p.circle_filled(num_at, 9.0, t.accent);
+    }
     p.text(
-        pos2(inner.left() + 5.0, inner.top() + 3.0),
-        Align2::LEFT_TOP,
+        num_at,
+        Align2::CENTER_CENTER,
         day.day().to_string(),
-        t.font(11.0),
+        if look.today {
+            crate::theme::font_medium(ui.ctx(), 11.0)
+        } else {
+            t.font(11.0)
+        },
         num_col,
     );
     let fit = chips_fitting(cell.height());
@@ -378,11 +374,11 @@ fn day_cell(
             ),
             vec2(inner.width() - 6.0, CHIP_H),
         );
-        let (fill, col, struck) = match item {
-            DayItem::Event(_) => (t.accent_alpha(0.22), t.text, false),
+        let (fill, col) = match item {
+            DayItem::Event(_) => (t.accent_alpha(0.22), t.text),
             // (`t.field` is next to invisible on the canvas: the button fill reads as a chip)
-            DayItem::Todo(td) if td.done() => (t.button.gamma_multiply(0.6), t.text_tertiary, true),
-            DayItem::Todo(_) => (t.button, t.text_secondary, false),
+            DayItem::Todo(td) if td.done() => (t.button.gamma_multiply(0.6), t.text_tertiary),
+            DayItem::Todo(_) => (t.button, t.text_secondary),
         };
         let chip_resp = ui
             .interact(r, ui.id().with(("chip", day, i)), Sense::click())
@@ -401,15 +397,7 @@ fn day_cell(
         job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 8.0);
         let galley = ui.painter().layout_job(job);
         let at = pos2(r.left() + 4.0, r.center().y - galley.size().y / 2.0);
-        let size = galley.size();
         p.galley(at, galley, col);
-        if struck {
-            p.hline(
-                at.x..=at.x + size.x,
-                at.y + size.y / 2.0,
-                Stroke::new(1.0, t.text_tertiary),
-            );
-        }
         if chip_resp.clicked() {
             state.selected = Some(day);
             actions.push(match item {
