@@ -123,12 +123,12 @@ is still under a week old).
 | 2 ✅ | **Where the user filed a note is final.** `Store::episode_filed_by_user`: the newest not-undone `episode_move` put the note where it is now (an undo or a later re-file ends the pin). The review's `set_node` skips such notes. A revision (`apply_interpretation` with a prior) keeps the node and proposes no project. | §2: the review undid a hand move | no more fighting the user | S | `store.rs`, `interpret.rs` |
 | 3 ✅ | **Review guards.** (a) Placeholder actions (reason contains "placeholder" or starts with "skip") are dropped. (b) A merge of a real note and a low-signal one keeps the REAL note, swapping the model's direction if needed. (c) No merge touches a hand-edited note. (d) A conversation merge queues `Rewrite(survivor)` (`apply_review_full` → `ReviewOutcome::rewrite`; the scheduler queues it as a hand merge does), so the note describes the whole conversation. (e) Media notes are not sent to the review, and `mark_low_signal` skips them. | §3, §4 | no lost calls, no orphaned items, review inputs shrink from ~40 to ~3 episodes a day. One rewrite costs about $0.08 per merge (3 merges in 6 weeks) | S | `interpret.rs`, `scheduler.rs` |
 | 4 ✅ | **Prompt wording.** The review states the series rule (never move a note out of a series project because its content is mostly one subject; items already carry that), says "every action is applied, no placeholders", and says never merge TV or podcasts into a conversation. The interpret prompt says a known call is never low-signal because of its opening. Reorganise never merges a series project with a subject project or two standing meetings, and treats a project with no notes after a week as a merge or archive candidate. | §2, §3, §5, §6 | backs up 1–3 in the model's judgement | S | `prompts/review.system.md`, `interpret.system.md`, `reorganise.system.md` |
-| 5 | **A code guard for long calls.** If a chunk has a known meeting and ≥ ~5 min of `them:` speech, and the model says `low_signal`, keep it as a conversation (or re-ask once with a note to that effect) and log it. | §3: a 27-min call marked low-signal | the prompt rule (4) plus a backstop | S | `interpret.rs` (`apply_interpretation`) |
-| 6 | **Mark the user's own projects in the tree the interpreter sees** (`render_tree` without usage: append "· yours" for `created_by = user`), and say in the prompt that these are deliberate homes, often the user's names for a series. | 4/5 user projects are series homes created to correct the brain | the model prefers the user's structure | S | `interpret.rs::render_tree`, `interpret.system.md` |
-| 7 | **Learn series slots from the user.** When the user moves a call into a project, remember the weekday + time slot on the node (`nodes.series_slot`, or a `meta`-like side table). Then file the next call in that slot under it *before* the model is asked, with the model still free to override, and say so in the hint. | §1 regularity: 9/9 user-confirmed series notes keep their slot | deterministic series filing after one correction | M (schema v13) | `store.rs`, `interpret.rs`, `scheduler.rs` |
-| 8 | **Reuse tags.** Give the interpret prompt the 40 most used tags (`Store::search_tags` exists) with "reuse an existing tag when one fits". | §7: 107 distinct tags over 116 uses | tag views become useful | S | `interpret.rs`, `interpret.user.md` |
+| 5 ✅ | **A code guard for long calls.** If a chunk has a known meeting and ≥ ~5 min of `them:` speech, and the model says `low_signal`, keep it as a conversation (or re-ask once with a note to that effect) and log it. | §3: a 27-min call marked low-signal | the prompt rule (4) plus a backstop | S | `interpret.rs` (`apply_interpretation`) |
+| 6 ✅ | **Mark the user's own projects in the tree the interpreter sees** (`render_tree` without usage: append "· yours" for `created_by = user`), and say in the prompt that these are deliberate homes, often the user's names for a series. | 4/5 user projects are series homes created to correct the brain | the model prefers the user's structure | S | `interpret.rs::render_tree`, `interpret.system.md` |
+| 7 ✅ | **Learn series slots from the user.** When the user moves a call into a project, remember the weekday + time slot on the node (`nodes.series_slot`, or a `meta`-like side table). Then file the next call in that slot under it *before* the model is asked, with the model still free to override, and say so in the hint. | §1 regularity: 9/9 user-confirmed series notes keep their slot | deterministic series filing after one correction | M (schema v13) | `store.rs`, `interpret.rs`, `scheduler.rs` |
+| 8 ✅ | **Reuse tags.** Give the interpret prompt the 40 most used tags (`Store::search_tags` exists) with "reuse an existing tag when one fits". | §7: 107 distinct tags over 116 uses | tag views become useful | S | `interpret.rs`, `interpret.user.md` |
 | 9 | **A pure duplicate-name pass before the model** (reorganise): pairs of active projects whose `name_key` is a prefix or substring of the other's, or within edit distance 2, listed in the reorganise prompt as "possible duplicates". | none yet: no duplicates in this data | cheap insurance once the tree grows | S | `interpret.rs` |
-| 10 | **Reconsider segment categorisation** (tier 0, 418 runs). Either stamp segments with their episode's node when they are interpreted and skip the categorise call, or keep it only for segments the interpreter left unfiled. | §7 | fewer calls, same pages | M | `scheduler.rs`, `interpret.rs` |
+| 10 ✅ | **Reconsider segment categorisation** (tier 0, 418 runs). Either stamp segments with their episode's node when they are interpreted and skip the categorise call, or keep it only for segments the interpreter left unfiled. | §7 | fewer calls, same pages | M | `scheduler.rs`, `interpret.rs` |
 | 11 | Fix the node `created_at = 0` path. | §7 | correct "created" dates for reorganise | S | node creation in `oats-ui` / `store.rs` |
 
 Things deliberately NOT proposed: a minimum-notes rule before creating a project, and a
@@ -152,3 +152,23 @@ look past roughly 40 projects.
 None of it has run against the real CLI. Every brain test uses the fake `claude`. The effect on
 filing has to be watched over the next few weeks of calls. The check: how often `episode_move`
 appears in `changes` for real notes (currently 23 %).
+
+## Follow-up (2026-12-13): proposals 5, 6, 7, 8 and 10 built
+
+- **5**: `interpret::call_too_long_for_low_signal`. A known call with ≥ 5 min of `them:`
+  speech is never stored as low-signal. The override is logged at info. No re-ask.
+- **6**: `render_tree` appends ` · yours` to user-created projects and topics. The interpret,
+  review and reorganise prompts say these are deliberate homes.
+- **8**: `Store::top_tags` feeds the 40 most used tags into a "Tags already in use" section of
+  the interpret prompt.
+- **10**: the tier-0 categorise job is gone (prompts, request builder, scheduler path). A
+  note's segments now take its node whenever the note is interpreted, re-filed, revised,
+  merged or split. The `categorised` column stays.
+- **7**: schema v13 `node_slots`, built further than first proposed:
+  - A call the user moves by hand teaches its project its weekly slot.
+  - The next call in that slot is pre-filed there, through a `slot:` hint. The model can file
+    it elsewhere only by giving a `filing_reason`.
+  - Each slot filing the user leaves alone adds a confirmation.
+
+Still open: 9 (a duplicate-name pass before reorganise) and 11 (the `created_at = 0` path).
+
