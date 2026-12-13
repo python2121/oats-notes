@@ -632,6 +632,10 @@ scheduler, all platform-neutral, all testable without the CLI (a fake `claude` s
   actions (reason contains "placeholder" / starts with "skip") are dropped; a merge of a real
   and a low-signal note keeps the real one; no merge touches a hand-edited note; a
   conversation merge queues `Rewrite(survivor)`; media notes are never sent to the review.
+  **Long calls are never low-signal**: a chunk with a known meeting and ≥ 5 min of `them:`
+  speech (`interpret::call_too_long_for_low_signal`, `LONG_CALL_THEM_MS`,
+  `Chunk::system_speech_ms`) that the model marks `low_signal` is stored as a conversation
+  (no re-ask; logged at info).
   Evidence and further proposals: `docs/organisation-review-2026-12.md`.
 - `hotword`: "hey computer" / "hey oats" (`OATS_HOTWORDS`) detected on segment TEXT,
   punctuation-insensitive, and only on the user's own microphone (`hotword::can_command`: a

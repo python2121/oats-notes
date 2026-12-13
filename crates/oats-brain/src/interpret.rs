@@ -661,6 +661,30 @@ pub fn series_slot_hint(store: &Store, tree: &[Node], chunk: &Chunk) -> String {
     s
 }
 
+/// How much `them:` speech a known call needs before a low-signal verdict is overruled.
+pub const LONG_CALL_THEM_MS: i64 = 5 * 60 * 1000;
+
+/// A known call (a meeting app or page played it) with at least [`LONG_CALL_THEM_MS`] of
+/// `them:` speech is a conversation the user took part in, whatever the model says: a
+/// 27-minute call was once marked low-signal from its small-talk opening and vanished from its
+/// project. Logged at info when it overrules the model (counts only).
+pub fn call_too_long_for_low_signal(chunk: &Chunk, media: bool) -> bool {
+    if media || !chunk.has_known_meeting() {
+        return false;
+    }
+    let them_ms = chunk.system_speech_ms();
+    them_ms >= LONG_CALL_THEM_MS
+}
+
+fn keep_long_call(chunk: &Chunk, interp_low: bool, media: bool) {
+    if interp_low && call_too_long_for_low_signal(chunk, media) {
+        log::info!(
+            "interpret: kept a known call with {} min of them: speech as a conversation (the model said low-signal)",
+            chunk.system_speech_ms() / 60_000
+        );
+    }
+}
+
 /// Build the interpretation request for a chunk (`prior` = the episode being revised).
 pub fn interpret_request(
     tree: &[Node],
@@ -1197,6 +1221,7 @@ fn apply_interpretation_in_tx(
             now_ms,
         )?;
     }
+    keep_long_call(chunk, interp.low_signal, media.is_some());
     let title = if interp.title.trim().is_empty() {
         "Untitled".to_owned()
     } else {
@@ -1224,7 +1249,7 @@ fn apply_interpretation_in_tx(
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty())
             .collect(),
-        low_signal: interp.low_signal,
+        low_signal: interp.low_signal && !call_too_long_for_low_signal(chunk, media.is_some()),
         model: model.to_owned(),
         cost_usd,
     };
@@ -2283,6 +2308,59 @@ mod tests {
             segments: vec![a, b],
         };
         (s, tree, chunk)
+    }
+
+    #[test]
+    fn a_long_known_call_is_never_stored_as_low_signal() {
+        let s = Store::open_in_memory().unwrap();
+        let sid = s.begin_session(0, "e").unwrap();
+        let tree = s.nodes().unwrap();
+        // `n` meeting-stamped system lines of 30 s each
+        let call = |start: i64, n: i64| {
+            let rows: Vec<TranscriptRow> = (0..n)
+                .map(|i| {
+                    let t = start + i * 31_000;
+                    let r = s
+                        .insert_segment_from(
+                            sid,
+                            t,
+                            t + 30_000,
+                            "them talking",
+                            None,
+                            oats_core::AudioSourceKind::System,
+                            None,
+                        )
+                        .unwrap();
+                    s.set_segment_media(
+                        r.id,
+                        Some(MediaClass::Meeting),
+                        Some("https://teams.cloud.microsoft/"),
+                    )
+                    .unwrap();
+                    s.segment(r.id).unwrap().unwrap()
+                })
+                .collect();
+            Chunk {
+                started_at: rows[0].started_at,
+                ended_at: rows[rows.len() - 1].ended_at,
+                segments: rows,
+            }
+        };
+        let low = parse_interpretation(&json!({
+            "title": "Starting a call", "summary": "joining", "low_signal": true, "node_id": null,
+            "new_project": null, "new_topic": null, "decisions": [],
+            "action_items": [], "topics": [], "events": []
+        }))
+        .unwrap();
+        let long = call(0, 10); // 5 min of them: speech
+        assert!(long.system_speech_ms() >= LONG_CALL_THEM_MS);
+        let a =
+            apply_interpretation(&s, &tree, &long, &low, None, "sonnet", None, None, 3, 1).unwrap();
+        assert!(!a.episode.low_signal, "a 5-minute call is a conversation");
+        let short = call(10_000_000, 4);
+        let b = apply_interpretation(&s, &tree, &short, &low, None, "sonnet", None, None, 3, 2)
+            .unwrap();
+        assert!(b.episode.low_signal, "a 2-minute call may be low-signal");
     }
 
     #[test]

@@ -116,6 +116,15 @@ impl Chunk {
         meeting_key_of(&self.segments)
     }
 
+    /// Total duration of the chunk's `them:` (system, non-echo) segments, ms.
+    pub fn system_speech_ms(&self) -> i64 {
+        self.segments
+            .iter()
+            .filter(|s| s.source == AudioSourceKind::System && s.echo_of.is_none())
+            .map(|s| (s.ended_at - s.started_at).max(0))
+            .sum()
+    }
+
     /// A system segment of the chunk was heard during a known call (Zoom, Meet, …).
     pub fn has_known_meeting(&self) -> bool {
         self.segments.iter().any(|s| {
