@@ -28,7 +28,7 @@ use crate::sidebar::{
     HeaderIcon, SIDEBAR_EPISODES, SidebarAction, SidebarEpisode, SidebarState, header_icon,
     sidebar_panel,
 };
-use crate::theme::Tokens;
+use crate::theme::{Tokens, scale};
 use crate::thumbs::Thumbs;
 use crate::toast::{Confirmation, ToastAction, ToastState, toasts};
 use crate::todos::{TodoAction, TodosState, todos_view};
@@ -3886,7 +3886,7 @@ impl OatsApp {
                 };
                 if let Some((text, col)) = line {
                     ui.add(
-                        egui::Label::new(egui::RichText::new(text).color(col).size(11.5))
+                        egui::Label::new(egui::RichText::new(text).color(col).size(scale::LABEL))
                             .truncate(),
                     );
                 }
@@ -3951,9 +3951,16 @@ impl OatsApp {
         let margin = ctx.global_style().spacing.window_margin;
         let chrome_w = margin.sum().x + 2.0;
         let width = (bounds.width() - chrome_w).clamp(200.0, PREFS_WIDTH);
-        egui::Window::new("Preferences")
+        let title = egui::RichText::new("Preferences")
+            .font(crate::theme::font_medium(ctx, scale::TITLE))
+            .color(t.text);
+        egui::Window::new(title)
+            .id(egui::Id::new("Preferences"))
             .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, bounds.center() - screen.center())
+            .anchor(
+                egui::Align2::CENTER_CENTER,
+                bounds.center() - screen.center(),
+            )
             .constrain_to(bounds)
             .collapsible(false)
             .resizable(false)
@@ -3962,131 +3969,162 @@ impl OatsApp {
             .default_width(width)
             .default_height(f32::INFINITY)
             .show(ctx, |ui| {
+                // scales in from 0.96 on open (finite; nothing at rest)
+                let opacity = crate::widgets::pop_in(
+                    ui.ctx(),
+                    ui.layer_id(),
+                    egui::Id::new("prefs-pop-in"),
+                    ui.clip_rect(),
+                );
+                ui.set_opacity(opacity);
                 egui::ScrollArea::vertical()
                     .id_salt("prefs-body")
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                ui.label(egui::RichText::new("Your name").color(t.text_secondary));
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut win.name)
-                        .hint_text("e.g. Alex")
-                        .desired_width(f32::INFINITY),
-                );
-                if win.focus {
-                    resp.request_focus();
-                    win.focus = false;
-                }
-                if resp.lost_focus() {
-                    save = true;
-                    if ui.input(|i| i.key_pressed(Key::Enter)) {
-                        close = true;
-                    }
-                }
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(
-                        "The notes recognise when people say it: action items for you are \
-                         yours, and summaries can use your name.",
-                    )
-                    .color(t.text_tertiary)
-                    .size(11.0),
-                );
-                ui.add_space(8.0);
-                ui.checkbox(&mut listen_at_launch, "Start listening when the app opens")
-                    .on_hover_text(
-                        "Off: the app opens idle; ⌘L, the status item or `--listen` starts \
-                         listening. On: the remembered lanes open as soon as the engine is ready.",
-                    );
-                ui.checkbox(&mut sound, "Play a sound for voice commands");
-                ui.checkbox(&mut clock_24h, "Use 24-hour time");
-                ui.checkbox(
-                    &mut thumbnails,
-                    "Fetch video thumbnails (contacts YouTube's image servers)",
-                )
-                .on_hover_text(
-                    "The Media view shows a YouTube video's thumbnail, fetched once from \
-                     i.ytimg.com and kept in the data folder. Off: nothing is fetched.",
-                );
-                ui.checkbox(&mut keep, "Keep transcripts indefinitely")
-                    .on_hover_text(
-                        "On: every transcript line stays in the database. Off: a line is \
-                         deleted 30 minutes after the brain has turned it into a note (or \
-                         marked it as an echo); the notes, events and todos made from it stay, \
-                         but there is no transcript left to show or re-interpret. Lines the \
-                         brain has not processed yet are kept until it has.",
-                    );
-                if let Some(n) = kept_before.filter(|n| *n > 0) {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{n} lines from before this was turned off are kept."
-                            ))
-                            .color(t.text_tertiary)
-                            .size(11.0),
-                        );
-                        if win.confirm_purge {
-                            ui.label(
-                                egui::RichText::new("Delete them? Undo not available.")
-                                    .color(t.danger)
-                                    .size(11.0),
+                        prefs_tile(ui, t, "You", |ui| {
+                            let resp = ui
+                                .horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Your name").color(t.text_secondary),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut win.name)
+                                            .hint_text("e.g. Alex")
+                                            .desired_width(f32::INFINITY),
+                                    )
+                                })
+                                .inner;
+                            if win.focus {
+                                resp.request_focus();
+                                win.focus = false;
+                            }
+                            if resp.lost_focus() {
+                                save = true;
+                                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                                    close = true;
+                                }
+                            }
+                            prefs_note(
+                                ui,
+                                t,
+                                "Action items for you are yours; summaries can use your name.",
                             );
-                            if ui.small_button("Delete").clicked() {
-                                purge_old = true;
-                                win.confirm_purge = false;
+                        });
+                        prefs_tile(ui, t, "Listening", |ui| {
+                            ui.checkbox(
+                                &mut listen_at_launch,
+                                "Start listening when the app opens",
+                            )
+                            .on_hover_text(
+                                "Off: the app opens idle; ⌘L, the status item or `--listen` \
+                                 starts listening. On: the remembered lanes open as soon as \
+                                 the engine is ready.",
+                            );
+                            ui.checkbox(&mut sound, "Play a sound for voice commands");
+                            ui.checkbox(&mut clock_24h, "Use 24-hour time");
+                            ui.checkbox(
+                                &mut thumbnails,
+                                "Fetch video thumbnails (contacts YouTube's image servers)",
+                            )
+                            .on_hover_text(
+                                "The Media view shows a YouTube video's thumbnail, fetched once \
+                                 from i.ytimg.com and kept in the data folder. Off: nothing is \
+                                 fetched.",
+                            );
+                            ui.checkbox(&mut keep, "Keep transcripts indefinitely")
+                                .on_hover_text(
+                                    "On: every transcript line stays in the database. Off: a \
+                                     line is deleted 30 minutes after the brain has turned it \
+                                     into a note (or marked it as an echo); the notes, events \
+                                     and todos made from it stay, but there is no transcript \
+                                     left to show or re-interpret. Lines the brain has not \
+                                     processed yet are kept until it has.",
+                                );
+                            if let Some(n) = kept_before.filter(|n| *n > 0) {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{n} lines from before this was turned off are kept."
+                                        ))
+                                        .color(t.text_tertiary)
+                                        .size(scale::SMALL),
+                                    );
+                                    if win.confirm_purge {
+                                        ui.label(
+                                            egui::RichText::new("Delete them? Undo not available.")
+                                                .color(t.danger)
+                                                .size(scale::SMALL),
+                                        );
+                                        if ui.small_button("Delete").clicked() {
+                                            purge_old = true;
+                                            win.confirm_purge = false;
+                                        }
+                                        if ui.small_button("Cancel").clicked() {
+                                            win.confirm_purge = false;
+                                        }
+                                    } else if ui.small_button("Delete them too").clicked() {
+                                        win.confirm_purge = true;
+                                    }
+                                });
                             }
-                            if ui.small_button("Cancel").clicked() {
-                                win.confirm_purge = false;
+                            ui.add_enabled_ui(speakers_fixed.is_none(), |ui| {
+                                ui.checkbox(
+                                    &mut speakers_on,
+                                    "Recognise speakers (keeps a voiceprint per person in the \
+                                     database)",
+                                )
+                                .on_hover_text(
+                                    if speakers_fixed.is_some() {
+                                        "Set by OATS_SPEAKERS."
+                                    } else {
+                                        "Each person heard gets a voiceprint (256 numbers, stored \
+                                     only in the local database) so their lines are labelled \
+                                     on later calls too. Off: no speaker model runs and new \
+                                     lines get no voice."
+                                    },
+                                );
+                            });
+                        });
+                        prefs_tile(ui, t, "Media", |ui| {
+                            ui.add_enabled_ui(fixed_policy.is_none(), |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    for p in oats_core::MediaPolicy::ALL {
+                                        ui.radio_value(&mut policy, p, p.label());
+                                    }
+                                });
+                            });
+                            if fixed_policy.is_some() {
+                                prefs_note(ui, t, "Set by OATS_MEDIA_POLICY.");
+                            } else {
+                                prefs_note(
+                                    ui,
+                                    t,
+                                    "Transcribe (default): a media note in the Media view, \
+                                     hidden from Transcripts unless “Show media”. Log only: \
+                                     “Watched: …” in the Calendar. Ignore: nothing kept.",
+                                );
+                                prefs_note(
+                                    ui,
+                                    t,
+                                    "Never taken for your conversation; no model call \
+                                     (“Summarise” runs one). Music is logged, never transcribed.",
+                                );
                             }
-                        } else if ui.small_button("Delete them too").clicked() {
-                            win.confirm_purge = true;
+                        });
+                        if !win.apps.is_empty() {
+                            prefs_tile(ui, t, "Apps", |ui| {
+                                apps_table(ui, t, &win.apps, policy, &mut app_changes);
+                            });
                         }
-                    });
-                }
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new("Media (YouTube, music, media apps)")
-                        .color(t.text_secondary),
-                );
-                ui.add_enabled_ui(fixed_policy.is_none(), |ui| {
-                    ui.horizontal(|ui| {
-                        for p in oats_core::MediaPolicy::ALL {
-                            ui.radio_value(&mut policy, p, p.label());
-                        }
-                    });
-                });
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(if fixed_policy.is_some() {
-                        "Set by OATS_MEDIA_POLICY."
-                    } else {
-                        "Never taken for your conversation. Transcribe (default): a media note \
-                         in the Media view without a model call (“Summarise” runs one), hidden from \
-                         Transcripts unless “Show media”. Log only: “Watched: …” in the \
-                         Calendar, no transcript. Ignore: nothing kept. Music is logged, never \
-                         transcribed."
-                    })
-                    .color(t.text_tertiary)
-                    .size(11.0),
-                );
-                ui.add_space(10.0);
-                ui.label(egui::RichText::new("Apps").color(t.text_secondary));
-                apps_table(ui, t, &win.apps, policy, &mut app_changes);
-                ui.add_space(10.0);
-                ui.label(egui::RichText::new("Speakers").color(t.text_secondary));
-                ui.add_enabled_ui(speakers_fixed.is_none(), |ui| {
-                    ui.checkbox(
-                        &mut speakers_on,
-                        "Recognise speakers (keeps a voiceprint per person in the database)",
-                    )
-                    .on_hover_text(if speakers_fixed.is_some() {
-                        "Set by OATS_SPEAKERS."
-                    } else {
-                        "Each person heard gets a voiceprint (256 numbers, stored only in the \
-                         local database) so their lines are labelled on later calls too. Off: \
-                         no speaker model runs and new lines get no voice."
-                    });
-                });
-                speakers_table(ui, t, &voices, &mut win.speaker_names, &mut speaker_edits);
+                        prefs_tile(ui, t, "Speakers", |ui| {
+                            speakers_table(
+                                ui,
+                                t,
+                                &voices,
+                                &mut win.speaker_names,
+                                &mut speaker_edits,
+                            );
+                        });
                     });
             });
         if policy != policy_before {
@@ -4157,12 +4195,17 @@ impl OatsApp {
     /// only loading… / failed. No "system audio: no signal" and no "▶ <media>" line either: the
     /// no-signal state is the System audio pill's tooltip, what plays is the Media view's.
     pub fn status_text(&self) -> String {
+        self.status_text_with(self.today_count)
+    }
+
+    /// [`Self::status_text`] with `n` as the segment count (the strip shows the count
+    /// rolling to its new value, [`crate::widgets::tick_up`]).
+    fn status_text_with(&self, n: i64) -> String {
         let engine = if self.engine_name.is_empty() {
             "engine"
         } else {
             &self.engine_name
         };
-        let n = self.today_count;
         let brain = match (&self.brain, &self.brain_status.running) {
             (None, _) => String::new(),
             (Some(_), running) => match (self.brain_status.backlog_line(), running) {
@@ -4210,13 +4253,19 @@ impl OatsApp {
     fn status_line(&self, ui: &egui::Ui, t: &Tokens, rect: Rect) {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, t.chrome);
-        let left = self.status_text();
+        // the segment count rolls to its new value (finite: 0.3 s per change)
+        let shown = crate::widgets::tick_up(
+            ui.ctx(),
+            egui::Id::new("status-strip-count"),
+            self.today_count,
+        );
+        let left = self.status_text_with(shown);
         let (right, col) = match (&self.warning, &self.last_command) {
             (Some(w), _) => (w.as_str(), t.danger.gamma_multiply(0.9)),
             (None, Some(c)) => (c.as_str(), t.accent.gamma_multiply(0.9)),
             (None, None) => ("", t.text_tertiary),
         };
-        let font = t.font(10.5);
+        let font = t.font(scale::LABEL);
         let full_w = |text: &str| {
             p.layout_no_wrap(text.to_owned(), font.clone(), col)
                 .size()
@@ -4316,12 +4365,15 @@ fn apps_table(
         }
     };
     let anyway_shown = policy.skips_transcription();
-    // (no scroll area of its own: the whole Preferences body scrolls)
+    // (no scroll area of its own: the whole Preferences body scrolls); zebra rows at
+    // `hover` 50 %
     {
-        {
+        ui.scope(|ui| {
+            ui.visuals_mut().faint_bg_color = t.hover.gamma_multiply(0.5);
             egui::Grid::new("prefs-apps-grid")
                 .num_columns(3)
-                .spacing(vec2(12.0, 6.0))
+                .spacing(vec2(12.0, 4.0))
+                .striped(true)
                 .show(ui, |ui| {
                     for row in apps {
                         ui.horizontal(|ui| {
@@ -4331,7 +4383,7 @@ fn apps_table(
                                 ui.label(
                                     egui::RichText::new("web + app")
                                         .color(t.text_tertiary)
-                                        .size(11.0),
+                                        .size(scale::SMALL),
                                 )
                                 .on_hover_text("Its web pages (in a browser) take this class too");
                             }
@@ -4387,17 +4439,19 @@ fn apps_table(
                         ui.end_row();
                     }
                 });
-        }
+        });
     }
-    ui.add_space(2.0);
-    ui.label(
-        egui::RichText::new(
-            "Meeting: transcribed as the other side of a call. Media: follows the policy above, \
-             its notes in the Media view. Ignore: nothing kept. Changes apply within 5 s. In a call on \
-             a media app, turn on “On a call” (⇧⌘C).",
-        )
-        .color(t.text_tertiary)
-        .size(11.0),
+    ui.add_space(4.0);
+    prefs_note(
+        ui,
+        t,
+        "Meeting: transcribed as the other side of a call. Media: follows the policy above, \
+         its notes in the Media view. Ignore: nothing kept. Changes apply within 5 s.",
+    );
+    prefs_note(
+        ui,
+        t,
+        "In a call on a media app, turn on “On a call” (⇧⌘C).",
     );
 }
 
@@ -4412,11 +4466,7 @@ fn speakers_table(
     edits: &mut Vec<SpeakerEdit>,
 ) {
     if voices.is_empty() {
-        ui.label(
-            egui::RichText::new("No voices yet: they appear as people are heard.")
-                .color(t.text_tertiary)
-                .size(11.0),
-        );
+        prefs_note(ui, t, "No voices yet: they appear as people are heard.");
         return;
     }
     use chrono::Datelike;
@@ -4464,12 +4514,12 @@ fn speakers_table(
                 ui.label(
                     egui::RichText::new(heard)
                         .color(t.text_secondary)
-                        .size(11.5),
+                        .size(scale::SMALL),
                 );
                 ui.label(
                     egui::RichText::new(format!("{:.0} min", (s.speech_secs / 60.0).ceil()))
                         .color(t.text_secondary)
-                        .size(11.5),
+                        .size(scale::SMALL),
                 )
                 .on_hover_text("Speech heard from this voice in total");
                 if ui
@@ -4482,20 +4532,50 @@ fn speakers_table(
                 ui.end_row();
             }
         });
-    ui.add_space(2.0);
+    ui.add_space(4.0);
+    prefs_note(
+        ui,
+        t,
+        "Names from the conversation (the brain) never replace yours. Right-click a \
+         transcript line ▸ Speaker to name, merge or forget a voice.",
+    );
+}
+
+/// One Preferences section: a medium tertiary label above an `inset` tile (card corners,
+/// 12 pt inside), 10 pt below it to the next section.
+fn prefs_tile(ui: &mut egui::Ui, t: &Tokens, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.label(
-        egui::RichText::new(
-            "Names from the conversation (the brain) never replace yours. Right-click a \
-             transcript line ▸ Speaker to name, merge or forget a voice.",
+        egui::RichText::new(title)
+            .font(crate::theme::font_medium(ui.ctx(), scale::LABEL))
+            .color(t.text_tertiary),
+    );
+    ui.add_space(2.0);
+    egui::Frame::new()
+        .fill(t.inset)
+        .corner_radius(crate::theme::CARD_RADIUS)
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+    ui.add_space(10.0);
+}
+
+/// A Preferences explanation: small tertiary text, wrapped, under the control it explains.
+fn prefs_note(ui: &mut egui::Ui, t: &Tokens, text: &str) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(text)
+                .color(t.text_tertiary)
+                .size(scale::SMALL),
         )
-        .color(t.text_tertiary)
-        .size(11.0),
+        .wrap(),
     );
 }
 
 /// The Listen toggle: a pill, accent-filled when on.
 fn pill(ui: &mut egui::Ui, t: &Tokens, label: &str, on: bool, enabled: bool) -> egui::Response {
-    let font = crate::theme::font_medium(ui.ctx(), 12.5);
+    let font = crate::theme::font_medium(ui.ctx(), scale::BODY);
     let text_col = match (enabled, on) {
         (false, _) => t.text_disabled,
         (true, true) => t.accent,
@@ -4968,6 +5048,20 @@ impl eframe::App for OatsApp {
                             .max_rect(bar)
                             .layout(egui::Layout::left_to_right(egui::Align::Center)),
                     );
+                    // the field takes the rows' corners
+                    {
+                        let w = &mut field_ui.visuals_mut().widgets;
+                        let r = egui::CornerRadius::from(crate::theme::ROW_RADIUS);
+                        for v in [
+                            &mut w.inactive,
+                            &mut w.hovered,
+                            &mut w.active,
+                            &mut w.open,
+                            &mut w.noninteractive,
+                        ] {
+                            v.corner_radius = r;
+                        }
+                    }
                     let mut changed = false;
                     if let Some(s) = &mut self.search {
                         let (c, close) = search_bar(&mut field_ui, s);

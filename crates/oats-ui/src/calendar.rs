@@ -1,7 +1,8 @@
 //! The Calendar view (⌘4): a month grid — ‹ month year › and Today; weeks Sunday to Saturday;
-//! days outside the month dimmed, today outlined in the accent; each day lists up to three
-//! items as one-line chips (events in the accent tint, dated todos in the button grey,
-//! completed todos crossed through) and "+N" when there are more. Clicking a day selects it;
+//! days outside the month dimmed, today a filled accent disc, the selected day ringed; each
+//! day lists up to three items as one-line chips (events with an accent bar on a light tint,
+//! dated todos in the button grey, completed todos at half strength with a tick, never
+//! crossed through) and "+N" when there are more. Clicking a day selects it;
 //! the panel under the grid lists that day's events and todos in full (time, title, source,
 //! node) with their right-click actions (delete an event; complete / snooze / delete a
 //! todo). Clicking an item (a chip or a panel row) shows where it was said in the
@@ -21,7 +22,7 @@ use egui::{Align2, Rect, RichText, Sense, pos2, vec2};
 use oats_core::{Event, MediaClass, MediaPlay, Node, Todo};
 
 use crate::notes::{chip, chip_max, node_path};
-use crate::theme::Tokens;
+use crate::theme::{ROW_RADIUS, Tokens, scale};
 use crate::todos::{TodoAction, source_label, todo_menu};
 use crate::transcript::{clock, day_heading};
 
@@ -140,6 +141,8 @@ const CHIP_H: f32 = 15.0;
 const MAX_CHIPS: usize = 3;
 /// The cell's top band (the day number) above its chips.
 const CHIPS_TOP: f32 = 18.0;
+/// How far a tile sits inside its cell (twice this is the gap between tiles).
+const TILE_INSET: f32 = 2.5;
 
 /// The grid's row height in a view `view_h` tall with `weeks` rows: [`CELL_H`], less when
 /// that would leave the day panel under [`DAY_PANEL_MIN`], never under [`MIN_CELL_H`].
@@ -150,7 +153,7 @@ pub fn cell_height(view_h: f32, weeks: usize) -> f32 {
 
 /// How many chips fit in a cell `cell_h` tall (at most [`MAX_CHIPS`]).
 pub fn chips_fitting(cell_h: f32) -> usize {
-    let room = cell_h - 2.0 - CHIPS_TOP - 2.0;
+    let room = cell_h - 2.0 * TILE_INSET - CHIPS_TOP - 1.0;
     ((room + 2.0) / (CHIP_H + 2.0))
         .floor()
         .clamp(0.0, MAX_CHIPS as f32) as usize
@@ -199,7 +202,7 @@ pub fn calendar_view(
                     ),
                     Align2::CENTER_CENTER,
                     *name,
-                    t.font(11.0),
+                    crate::theme::font_medium(ui.ctx(), scale::LABEL),
                     t.text_tertiary,
                 );
             }
@@ -267,7 +270,7 @@ fn header(
         ui.add_space(MARGIN - 4.0);
         let arrow = |ui: &mut egui::Ui, s: &str, tip: &str| {
             ui.add(
-                egui::Button::new(RichText::new(s).size(15.0).color(t.text_secondary))
+                egui::Button::new(RichText::new(s).size(scale::TITLE).color(t.text_secondary))
                     .frame(false)
                     .min_size(vec2(22.0, 22.0)),
             )
@@ -279,7 +282,7 @@ fn header(
         }
         ui.label(
             RichText::new(month.format("%B %Y").to_string())
-                .font(crate::theme::font_medium(ui.ctx(), 20.0))
+                .font(crate::theme::font_medium(ui.ctx(), scale::TITLE))
                 .color(t.text),
         );
         if arrow(ui, "›", "Next month") {
@@ -322,11 +325,12 @@ fn day_cell(
         state.selected = Some(day);
     }
     let p = ui.painter().clone();
-    let inner = cell.shrink(1.5);
+    let inner = cell.shrink(TILE_INSET);
     // cells are tiles a step above the canvas (no grid lines); the days outside the month
-    // sit on the canvas itself; today's number is a filled accent disc
+    // sit on the canvas itself; today's number is a filled accent disc; the selected tile
+    // carries a light tint and a 1 px accent ring (the one place a ring belongs)
     let fill = if look.selected {
-        t.accent_alpha(0.16)
+        t.accent_alpha(0.10)
     } else if !look.in_month {
         t.canvas
     } else if resp.hovered() {
@@ -334,9 +338,19 @@ fn day_cell(
     } else {
         t.chrome
     };
-    p.rect_filled(inner, 6.0, fill);
+    p.rect_filled(inner, ROW_RADIUS, fill);
+    if look.selected {
+        p.rect_stroke(
+            inner,
+            ROW_RADIUS,
+            egui::Stroke::new(1.0, t.accent_alpha(0.5)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let weekend = matches!(day.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun);
     let num_col = match (look.today, look.in_month) {
         (true, _) => t.canvas,
+        (false, true) if weekend => t.text_tertiary,
         (false, true) => t.text_secondary,
         (false, false) => t.text_disabled,
     };
@@ -349,9 +363,9 @@ fn day_cell(
         Align2::CENTER_CENTER,
         day.day().to_string(),
         if look.today {
-            crate::theme::font_medium(ui.ctx(), 11.0)
+            crate::theme::font_medium(ui.ctx(), scale::LABEL)
         } else {
-            t.font(11.0)
+            t.font(scale::LABEL)
         },
         num_col,
     );
@@ -361,7 +375,7 @@ fn day_cell(
             pos2(inner.right() - 5.0, inner.top() + 3.0),
             Align2::RIGHT_TOP,
             format!("+{}", items.len() - fit),
-            t.font(10.5),
+            t.font(scale::SMALL),
             t.text_tertiary,
         );
     }
@@ -374,12 +388,16 @@ fn day_cell(
             ),
             vec2(inner.width() - 6.0, CHIP_H),
         );
+        let event = matches!(item, DayItem::Event(_));
+        let done = matches!(item, DayItem::Todo(td) if td.done());
         let (fill, col) = match item {
-            DayItem::Event(_) => (t.accent_alpha(0.22), t.text),
+            // a light tint; the 3 pt accent bar at the left edge says "event"
+            DayItem::Event(_) => (t.accent_alpha(0.12), t.text),
             // (`t.field` is next to invisible on the canvas: the button fill reads as a chip)
-            DayItem::Todo(td) if td.done() => (t.button.gamma_multiply(0.6), t.text_tertiary),
             DayItem::Todo(_) => (t.button, t.text_secondary),
         };
+        // a completed todo: the whole chip at half strength, a tick before its text
+        let dim = if done { dim * 0.5 } else { dim };
         let chip_resp = ui
             .interact(r, ui.id().with(("chip", day, i)), Sense::click())
             .on_hover_text(format!("{} — Show in transcript", item.title()));
@@ -389,14 +407,43 @@ fn day_cell(
             fill
         };
         p.rect_filled(r, 4.0, fill.gamma_multiply(dim));
+        let mut text_left = r.left() + 4.0;
+        if event {
+            let bar = Rect::from_min_max(r.left_top(), pos2(r.left() + 3.0, r.bottom()));
+            p.rect_filled(
+                bar,
+                egui::CornerRadius {
+                    nw: 3,
+                    sw: 3,
+                    ne: 0,
+                    se: 0,
+                },
+                t.accent.gamma_multiply(dim),
+            );
+            text_left += 3.0;
+        }
+        if done {
+            // a small painted tick (no glyph: the bundled face has none)
+            let c = pos2(text_left + 3.5, r.center().y);
+            p.line(
+                vec![
+                    c + vec2(-3.0, 0.0),
+                    c + vec2(-1.0, 2.2),
+                    c + vec2(3.0, -2.5),
+                ],
+                egui::Stroke::new(1.3, col.gamma_multiply(dim)),
+            );
+            text_left += 9.0;
+        }
         let mut job = egui::text::LayoutJob::simple_singleline(
             item.title().to_owned(),
-            t.font(10.5),
+            t.font(scale::SMALL),
             col.gamma_multiply(dim),
         );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 8.0);
+        job.wrap =
+            egui::text::TextWrapping::truncate_at_width((r.right() - 4.0 - text_left).max(8.0));
         let galley = ui.painter().layout_job(job);
-        let at = pos2(r.left() + 4.0, r.center().y - galley.size().y / 2.0);
+        let at = pos2(text_left, r.center().y - galley.size().y / 2.0);
         p.galley(at, galley, col);
         if chip_resp.clicked() {
             state.selected = Some(day);
@@ -422,7 +469,7 @@ fn day_panel(
         ui.add_space(MARGIN);
         ui.label(
             RichText::new(day_heading(day, this_year))
-                .font(crate::theme::font_medium(ui.ctx(), 13.5))
+                .font(crate::theme::font_medium(ui.ctx(), scale::HEADING))
                 .color(t.text),
         );
     });
@@ -430,13 +477,17 @@ fn day_panel(
     if items.is_empty() && media_plays.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(MARGIN);
-            ui.label(
-                RichText::new(
-                    "Nothing on this day. Dates the brain finds significant, and anything you \
-                     dictate with “hey computer”, land here.",
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Nothing on this day")
+                        .color(t.text_tertiary)
+                        .size(scale::BODY),
                 )
-                .color(t.text_tertiary)
-                .size(12.0),
+                .truncate(),
+            )
+            .on_hover_text(
+                "Dates the brain finds significant, and anything you dictate with \
+                 “hey computer”, land here.",
             );
         });
         return;
@@ -579,7 +630,7 @@ fn media_section(
         ui.add_space(MARGIN);
         ui.label(
             RichText::new("Media")
-                .font(crate::theme::font_medium(ui.ctx(), 12.0))
+                .font(crate::theme::font_medium(ui.ctx(), scale::LABEL))
                 .color(t.text_secondary),
         );
     });
@@ -590,7 +641,7 @@ fn media_section(
         // the label wraps, its time after it (or on the next line)
         crate::widgets::inset_wrapped(ui, MARGIN, MARGIN, |ui| {
             let when = fold.when();
-            let text = RichText::new(fold.label()).size(12.5);
+            let text = RichText::new(fold.label()).size(scale::BODY);
             // a real hyperlink to the source (underline on hover, hand cursor, ⌘-click for a
             // new tab, the URL as the tooltip); a play without a URL is plain text
             let resp = match &p.url {
@@ -635,7 +686,12 @@ fn media_section(
                 }
             });
             ui.add(
-                egui::Label::new(RichText::new(when).color(t.text_tertiary).size(11.5)).truncate(),
+                egui::Label::new(
+                    RichText::new(when)
+                        .color(t.text_tertiary)
+                        .size(scale::LABEL),
+                )
+                .truncate(),
             );
         });
     }
@@ -653,6 +709,19 @@ fn trailing_wrapped(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
             ui.set_max_width(w);
             add(ui);
         },
+    );
+}
+
+/// The source ("voice command", "you", …): metadata, not a control — plain small tertiary
+/// text, no pill (as in the Todos view).
+fn source_text(ui: &mut egui::Ui, t: &Tokens, text: &str) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .color(t.text_tertiary)
+                .size(scale::SMALL),
+        )
+        .truncate(),
     );
 }
 
@@ -674,14 +743,14 @@ fn event_row(
         };
         ui.label(
             RichText::new(when)
-                .font(t.mono(10.5))
+                .font(t.mono(scale::SMALL))
                 .color(t.text_tertiary),
         );
         // the title wraps in the rest of the row, the chips flow after it
         trailing_wrapped(ui, |ui| {
             let resp = ui
                 .add(
-                    egui::Label::new(RichText::new(&e.title).color(t.text).size(13.0))
+                    egui::Label::new(RichText::new(&e.title).color(t.text).size(scale::BODY))
                         .wrap()
                         .sense(Sense::click()),
                 )
@@ -704,7 +773,7 @@ fn event_row(
                 let w = ui.available_width();
                 chip_max(ui, t, &node_path(nodes, n), true, w);
             }
-            chip(ui, t, source_label(e.source), false);
+            source_text(ui, t, source_label(e.source));
             if let Some(c) = e.confidence.filter(|c| *c < 0.7) {
                 chip(ui, t, &format!("{:.0}% sure", c * 100.0), false);
             }
@@ -713,8 +782,12 @@ fn event_row(
     if !e.details.is_empty() {
         crate::widgets::inset_wrapped(ui, MARGIN + 14.0, MARGIN, |ui| {
             ui.add(
-                egui::Label::new(RichText::new(&e.details).color(t.text_secondary).size(11.5))
-                    .wrap(),
+                egui::Label::new(
+                    RichText::new(&e.details)
+                        .color(t.text_secondary)
+                        .size(scale::LABEL),
+                )
+                .wrap(),
             );
         });
     }
@@ -731,16 +804,17 @@ fn todo_row(
     ui.horizontal(|ui| {
         ui.add_space(MARGIN - 4.0);
         let mut done = td.done();
-        if crate::widgets::check_box(ui, &mut done, &t.font(13.0), ("todo", td.id)).changed() {
+        if crate::widgets::check_box(ui, &mut done, &t.font(scale::BODY), ("todo", td.id)).changed()
+        {
             actions.push(CalendarAction::Todo(TodoAction::SetDone(td.id, done)));
         }
         let when = td.due.map(|d| clock(d, &Local)).unwrap_or_default();
         ui.label(
             RichText::new(when)
-                .font(t.mono(10.5))
+                .font(t.mono(scale::SMALL))
                 .color(t.text_tertiary),
         );
-        let mut text = RichText::new(&td.text).size(13.0);
+        let mut text = RichText::new(&td.text).size(scale::BODY);
         text = if td.done() {
             text.color(t.text_tertiary)
         } else {
@@ -766,7 +840,7 @@ fn todo_row(
                 let w = ui.available_width();
                 chip_max(ui, t, &node_path(nodes, n), true, w);
             }
-            chip(ui, t, source_label(td.source), false);
+            source_text(ui, t, source_label(td.source));
         });
     });
     ui.add_space(2.0);

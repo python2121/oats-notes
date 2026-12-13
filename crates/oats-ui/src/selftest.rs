@@ -61,6 +61,8 @@ pub struct SelftestOptions {
     pub media: bool,
     /// Window size in points (default [`SIZE`]); `--size WxH` renders a narrow window.
     pub size: Option<[f32; 2]>,
+    /// Render with the light token set (Preferences ▸ Appearance ▸ Light).
+    pub light: bool,
 }
 
 /// Apps seen playing sound, a couple of classes set, the policy at Log only.

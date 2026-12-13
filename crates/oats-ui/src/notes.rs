@@ -9,7 +9,7 @@
 //! reorganisation passes did, with Undo where possible) at the top.
 
 use chrono::Local;
-use egui::{Align2, Rect, RichText, Sense, vec2};
+use egui::{Rect, RichText, Sense, vec2};
 use oats_core::{
     ActionItem, BrainRun, Change, Decision, Episode, EpisodeContent, Node, NoteItem, TranscriptRow,
 };
@@ -958,20 +958,21 @@ pub fn chip_max(
     resp
 }
 
-/// A topic chip you can click (hover fill, pointer cursor).
+/// A topic you can click: plain small tertiary text (topics are metadata, not controls),
+/// in the accent on hover.
 fn topic_chip(ui: &mut egui::Ui, t: &Tokens, text: &str) -> egui::Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), t.font(10.5), t.text_secondary);
-    let size = vec2(galley.size().x + 14.0, CHIP_H);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        t.font(crate::theme::scale::SMALL),
+        t.text_tertiary,
+    );
+    let size = vec2(galley.size().x + 6.0, CHIP_H);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
-        let fill = if resp.hovered() { t.pressed } else { t.hover };
-        ui.painter().rect_filled(rect, CHIP_H / 2.0, fill);
         let col = if resp.hovered() {
-            t.text
+            t.accent
         } else {
-            t.text_secondary
+            t.text_tertiary
         };
         ui.painter()
             .galley(rect.center() - galley.size() / 2.0, galley, col);
@@ -1192,11 +1193,13 @@ pub(crate) fn episode_card(
     }
     let collapsed = e.low_signal && !state.expanded.contains(&e.id);
     let fill = ui.painter().add(egui::Shape::Noop);
+    let band = ui.painter().add(egui::Shape::Noop);
     let left = ui.max_rect().left();
     let right = ui.max_rect().right();
+    let mut header_bottom = None;
     let inner = ui
         .vertical(|ui| {
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             // The title and the buttons share the first row while the title keeps at least
             // `CARD_TITLE_MIN` (it wraps in what the buttons leave); in a narrower card the
             // buttons take their own row under it, right-aligned.
@@ -1211,7 +1214,7 @@ pub(crate) fn episode_card(
                 } else {
                     room
                 };
-                let title_font = crate::theme::font_medium(ui.ctx(), 13.5);
+                let title_font = crate::theme::font_medium(ui.ctx(), crate::theme::scale::HEADING);
                 let line_h = ui.fonts_mut(|f| f.row_height(&title_font));
                 ui.allocate_ui_with_layout(
                     vec2(title_w.max(40.0), 0.0),
@@ -1333,20 +1336,29 @@ pub(crate) fn episode_card(
             inset_wrapped(ui, 12.0, 12.0, |ui| {
                 ui.label(
                     RichText::new(crate::timefmt::range(e.started_at, e.ended_at, &Local))
-                        .font(t.mono(10.5))
+                        .font(t.mono(crate::theme::scale::SMALL))
                         .color(t.text_tertiary),
                 );
                 if let Some(n) = e.node_id {
                     chip(ui, t, &node_path(nodes, n), true);
                 }
                 if e.revision > 1 {
-                    chip(ui, t, &format!("rev {}", e.revision), false);
+                    ui.label(
+                        RichText::new(format!("rev {}", e.revision))
+                            .size(crate::theme::scale::SMALL)
+                            .color(t.text_tertiary),
+                    );
                 }
                 if let Some(at) = e.user_edited_at {
                     let when = crate::transcript::at(at, &Local)
                         .map(|d| format!("{}, {}", d.format("%b %-d"), crate::timefmt::hm(&d)))
                         .unwrap_or_default();
-                    chip(ui, t, "edited", false).on_hover_text(format!(
+                    ui.label(
+                        RichText::new("edited")
+                            .size(crate::theme::scale::SMALL)
+                            .color(t.highlight),
+                    )
+                    .on_hover_text(format!(
                         "Edited by you, {when}. The brain leaves its text alone."
                     ));
                 }
@@ -1359,8 +1371,9 @@ pub(crate) fn episode_card(
                     }
                 }
             });
+            header_bottom = Some(ui.cursor().top() + 6.0);
             if !collapsed {
-                ui.add_space(2.0);
+                ui.add_space(8.0);
                 ui.horizontal_top(|ui| {
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
@@ -1370,8 +1383,11 @@ pub(crate) fn episode_card(
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new("Decisions")
-                                    .font(crate::theme::font_medium(ui.ctx(), 12.0))
-                                    .color(t.text_secondary),
+                                    .font(crate::theme::font_medium(
+                                        ui.ctx(),
+                                        crate::theme::scale::LABEL,
+                                    ))
+                                    .color(t.text_tertiary),
                             );
                             for d in &e.decisions {
                                 ui.horizontal_top(|ui| {
@@ -1395,10 +1411,14 @@ pub(crate) fn episode_card(
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new("Action items")
-                                    .font(crate::theme::font_medium(ui.ctx(), 12.0))
-                                    .color(t.text_secondary),
+                                    .font(crate::theme::font_medium(
+                                        ui.ctx(),
+                                        crate::theme::scale::LABEL,
+                                    ))
+                                    .color(t.text_tertiary),
                             );
                             let items = card_item_order(&e.action_items);
+                            let open_items = items.iter().filter(|a| a.done_at.is_none()).count();
                             let keys: Vec<((i64, String), bool)> = items
                                 .iter()
                                 .map(|a| ((e.id, a.text.clone()), a.done_at.is_some()))
@@ -1419,7 +1439,10 @@ pub(crate) fn episode_card(
                                         ui.set_min_height(ui.spacing().interact_size.y);
                                         ui.add_space(6.0);
                                         let mut done = a.done_at.is_some();
-                                        if action_checkbox(ui, &mut done, (e.id, &a.text)) {
+                                        if let Some(at) =
+                                            action_checkbox(ui, &mut done, (e.id, &a.text))
+                                        {
+                                            celebrate(ui, done, open_items == 1, at);
                                             actions.push(NotesAction::SetActionItemDone {
                                                 episode_id: e.id,
                                                 text: a.text.clone(),
@@ -1458,17 +1481,38 @@ pub(crate) fn episode_card(
         egui::pos2(left + 6.0, inner.rect.top()),
         egui::pos2(right - 6.0, inner.rect.bottom()),
     );
+    let dim = if e.low_signal { 0.5 } else { 1.0 };
     ui.painter().set(
         fill,
-        egui::Shape::rect_filled(
+        egui::Shape::rect_filled(rect, crate::theme::CARD_RADIUS, t.inset.gamma_multiply(dim)),
+    );
+    // the header band: the title and meta rows on a lighter step of the card
+    if let Some(bottom) = header_bottom.filter(|b| !collapsed && *b < rect.bottom()) {
+        let r = crate::theme::CARD_RADIUS as u8;
+        ui.painter().set(
+            band,
+            egui::Shape::rect_filled(
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), bottom)),
+                egui::CornerRadius {
+                    nw: r,
+                    ne: r,
+                    sw: 0,
+                    se: 0,
+                },
+                t.button.gamma_multiply(dim),
+            ),
+        );
+    }
+    if let Some(glow) = crate::widgets::born_glow(ui.ctx(), crate::widgets::born_key(), e.id) {
+        ui.painter().rect_filled(
             rect,
             crate::theme::CARD_RADIUS,
-            t.inset.gamma_multiply(if e.low_signal { 0.5 } else { 1.0 }),
-        ),
-    );
+            t.highlight_alpha(0.25 * glow),
+        );
+    }
     merge_drop(ui, t, rect, e.id, actions);
     focus_card(ui, t, state, e.id, rect);
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     rect
 }
 
@@ -1799,13 +1843,11 @@ pub fn notes_view(
     ui.add_space(4.0);
     ui.separator();
     if episodes.is_empty() {
-        let rect = ui.available_rect_before_wrap();
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
+        crate::oat::empty_state(
+            ui,
+            &t,
             "No notes yet. Notes appear here as the brain interprets what it hears.",
-            t.font(12.5),
-            t.text_tertiary,
+            None,
         );
         return actions;
     }
@@ -1843,6 +1885,7 @@ pub fn notes_view(
             note_list(ui, &t, state, episodes, nodes, &mut actions, opts);
             ui.add_space(8.0);
         });
+    crate::widgets::paint_confetti(ui.ctx(), t.highlight);
     actions
 }
 
@@ -1928,7 +1971,10 @@ pub fn node_view(
                 ui.add(
                     egui::Label::new(
                         RichText::new(node_path(nodes, node.id))
-                            .font(crate::theme::font_medium(ui.ctx(), 20.0))
+                            .font(crate::theme::font_medium(
+                                ui.ctx(),
+                                crate::theme::scale::TITLE,
+                            ))
                             .color(t.text),
                     )
                     .wrap(),
@@ -2012,6 +2058,7 @@ pub fn node_view(
             }
             ui.add_space(12.0);
         });
+    crate::widgets::paint_confetti(ui.ctx(), t.highlight);
     out
 }
 
@@ -2191,11 +2238,24 @@ pub fn next_steps_shown(steps: &[NextStep], show_all: bool) -> (usize, bool) {
 
 /// An action item's checkbox (the todos' look), centred on the first line of its 12.5-pt
 /// text. True when the user toggled it.
-fn action_checkbox(ui: &mut egui::Ui, done: &mut bool, key: (i64, &str)) -> bool {
+fn action_checkbox(ui: &mut egui::Ui, done: &mut bool, key: (i64, &str)) -> Option<egui::Rect> {
     let was = *done;
-    crate::widgets::check_box(ui, done, &egui::FontId::proportional(12.5), ("item", key))
-        .on_hover_text(if was { "Mark not done" } else { "Mark done" })
-        .changed()
+    let r = crate::widgets::check_box(
+        ui,
+        done,
+        &egui::FontId::proportional(crate::theme::scale::BODY),
+        ("item", key),
+    )
+    .on_hover_text(if was { "Mark not done" } else { "Mark done" });
+    r.changed().then_some(r.rect)
+}
+
+/// The completion burst: ticking the last open item of a note sends six honey particles
+/// from the box (`widgets::burst`; drawn by `widgets::paint_confetti` at the end of the view).
+fn celebrate(ui: &egui::Ui, done: bool, last_open: bool, at: egui::Rect) {
+    if done && last_open {
+        crate::widgets::burst(ui.ctx(), at.center());
+    }
 }
 
 /// A text link (accent colour, pointing hand).
@@ -2230,7 +2290,7 @@ fn next_steps(
             ui.label(
                 RichText::new("No next steps yet")
                     .color(t.text_tertiary)
-                    .size(12.0),
+                    .size(crate::theme::scale::BODY),
             );
         });
         ui.add_space(8.0);
@@ -2260,7 +2320,8 @@ fn next_steps(
     let (head, rest) = entries.split_at(collapsed);
     for &(i, slot) in head {
         slot.show(ui, ("next-step", salt), |ui| {
-            next_step_row(ui, t, &steps[i], nodes, chips, actions);
+            let last_open = open_of_note(&steps, steps[i].episode_id) == 1;
+            next_step_row(ui, t, &steps[i], nodes, chips, last_open, actions);
         });
     }
     let more = egui::Id::new(("next-steps-more", salt));
@@ -2274,7 +2335,8 @@ fn next_steps(
             }
             for &(i, slot) in rest {
                 slot.show(ui, ("next-step", salt), |ui| {
-                    next_step_row(ui, t, &steps[i], nodes, chips, actions);
+                    let last_open = open_of_note(&steps, steps[i].episode_id) == 1;
+                    next_step_row(ui, t, &steps[i], nodes, chips, last_open, actions);
                 });
             }
         });
@@ -2285,14 +2347,24 @@ fn next_steps(
     ui.add_space(8.0);
 }
 
+/// How many of `steps` are still open for the note `episode`.
+fn open_of_note(steps: &[NextStep], episode: i64) -> usize {
+    steps
+        .iter()
+        .filter(|s| s.episode_id == episode && s.done_at.is_none())
+        .count()
+}
+
 /// One next step: checkbox, text (a link to its note) and, on a category page (`chips`), the
-/// chip naming its project.
+/// chip naming its project. `last_open`: it is its note's last open item (ticking it bursts).
+#[allow(clippy::too_many_arguments)]
 fn next_step_row(
     ui: &mut egui::Ui,
     t: &Tokens,
     s: &NextStep,
     nodes: &[Node],
     chips: bool,
+    last_open: bool,
     actions: &mut Vec<NotesAction>,
 ) {
     ui.horizontal_top(|ui| {
@@ -2300,7 +2372,8 @@ fn next_step_row(
         ui.set_min_height(ui.spacing().interact_size.y);
         ui.add_space(10.0);
         let mut done = s.done_at.is_some();
-        if action_checkbox(ui, &mut done, (s.episode_id, &s.text)) {
+        if let Some(at) = action_checkbox(ui, &mut done, (s.episode_id, &s.text)) {
+            celebrate(ui, done, last_open, at);
             actions.push(NotesAction::SetActionItemDone {
                 episode_id: s.episode_id,
                 text: s.text.clone(),
@@ -2462,7 +2535,10 @@ fn notes_header(
         ui.add_space(14.0);
         ui.label(
             RichText::new("Notes")
-                .font(crate::theme::font_medium(ui.ctx(), 11.0))
+                .font(crate::theme::font_medium(
+                    ui.ctx(),
+                    crate::theme::scale::LABEL,
+                ))
                 .color(t.text_tertiary),
         );
         if !episodes.is_empty() {
@@ -2488,12 +2564,13 @@ fn notes_header(
 
 /// "Show N low-signal" / "Hide low-signal".
 fn low_signal_toggle(ui: &mut egui::Ui, t: &Tokens, state: &mut NotesState, n: usize) {
+    let n = crate::widgets::tick_up(ui.ctx(), ui.id().with("low-signal-count"), n as i64);
     let label = if state.show_low_signal {
         "Hide low-signal".to_owned()
     } else {
         format!("Show {n} low-signal")
     };
-    if link(ui, t, &label, 11.0).clicked() {
+    if link(ui, t, &label, crate::theme::scale::LABEL).clicked() {
         state.show_low_signal = !state.show_low_signal;
     }
 }
@@ -2511,6 +2588,18 @@ fn note_list(
 ) {
     let this_year = chrono::Datelike::year(&Local::now());
     let mut last_day = None;
+    // a note the brain has just filed slides into the list with a honey glow (nothing on
+    // the list's first frame: a view just opened shows everything at once)
+    let listed_ids: Vec<i64> = episodes
+        .iter()
+        .filter(|e| listed(state, e, opts))
+        .map(|e| e.id)
+        .collect();
+    let list_id = ui.id().with(("note-list-seen", opts.days, opts.filing));
+    for id in crate::widgets::newly_seen(ui.ctx(), list_id, &listed_ids) {
+        crate::widgets::born(ui.ctx(), crate::widgets::born_key(), id);
+        crate::widgets::reveal_from_closed(ui.ctx(), egui::Id::new(("note-row-slot", id)), 24.0);
+    }
     for e in episodes {
         if !listed(state, e, opts) {
             continue;
@@ -2529,11 +2618,14 @@ fn note_list(
                             day.map(|d| day_heading(d, this_year))
                                 .unwrap_or_else(|| "Unknown date".to_owned()),
                         )
-                        .font(crate::theme::font_medium(ui.ctx(), 13.5))
+                        .font(crate::theme::font_medium(
+                            ui.ctx(),
+                            crate::theme::scale::HEADING,
+                        ))
                         .color(t.text),
                     );
                 });
-                ui.add_space(2.0);
+                ui.add_space(4.0);
             }
         }
         // "Move to…" / "Split…" from a closed row: its field lives in the open card
@@ -2552,7 +2644,12 @@ fn note_list(
         let filing = opts.filing.then_some(nodes);
         // under day headings the date column only repeats the heading: a narrow list drops it
         let show_date = !(opts.days && ui.available_width() < NOTE_ROW_NARROW);
-        if note_row(ui, t, e, state, open, filing, show_date, actions) {
+        let row_slot = egui::Id::new(("note-row-slot", e.id));
+        let clicked = crate::widgets::reveal(ui, row_slot, true, |ui| {
+            note_row(ui, t, e, state, open, filing, show_date, actions)
+        })
+        .unwrap_or(false);
+        if clicked {
             if open {
                 state.open_notes.remove(&e.id);
             } else {
@@ -2638,9 +2735,14 @@ fn filing_chip(
     clickable: bool,
     max_w: f32,
 ) -> egui::Response {
-    let galley =
-        crate::widgets::truncated_galley(ui, label, t.font(10.5), t.text_secondary, max_w - 12.0);
-    let size = vec2(galley.size().x + 12.0, 16.0);
+    let galley = crate::widgets::truncated_galley(
+        ui,
+        label,
+        t.font(crate::theme::scale::SMALL),
+        t.accent,
+        max_w - 14.0,
+    );
+    let size = vec2(galley.size().x + 14.0, CHIP_H);
     let sense = if clickable {
         Sense::click()
     } else {
@@ -2648,20 +2750,19 @@ fn filing_chip(
     };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
-        let col = if !clickable {
-            t.text_tertiary
+        // a project: an accent pill (filled on hover); unfiled: a quiet tertiary ring
+        let (col, fill, ring) = if !clickable {
+            (t.text_tertiary, egui::Color32::TRANSPARENT, t.button_border)
         } else if resp.hovered() {
-            t.text
+            (t.accent, t.accent_alpha(0.22), t.accent_alpha(0.6))
         } else {
-            t.text_secondary
+            (t.accent, t.accent_alpha(0.1), t.accent_alpha(0.45))
         };
-        if clickable && resp.hovered() {
-            ui.painter().rect_filled(rect, 8.0, t.hover);
-        }
+        ui.painter().rect_filled(rect, CHIP_H / 2.0, fill);
         ui.painter().rect_stroke(
             rect.shrink(0.5),
-            8.0,
-            egui::Stroke::new(1.0, t.button_border),
+            CHIP_H / 2.0,
+            egui::Stroke::new(1.0, ring),
             egui::StrokeKind::Inside,
         );
         ui.painter()
@@ -2731,8 +2832,16 @@ fn note_row(
         RowMark::Plain => (t.text_tertiary, false),
     };
     let p = ui.painter();
+    let fill_rect = rect.shrink2(vec2(6.0, 1.0));
     if resp.hovered() {
-        p.rect_filled(rect.shrink2(vec2(6.0, 1.0)), 4.0, t.hover);
+        p.rect_filled(fill_rect, crate::theme::ROW_RADIUS, t.hover);
+    }
+    if let Some(glow) = crate::widgets::born_glow(ui.ctx(), crate::widgets::born_key(), e.id) {
+        p.rect_filled(
+            fill_rect,
+            crate::theme::ROW_RADIUS,
+            t.highlight_alpha(0.35 * glow),
+        );
     }
     let cy = rect.center().y;
     if latest {
@@ -2740,36 +2849,27 @@ fn note_row(
         p.circle_filled(egui::pos2(rect.left() + 8.0, cy), 2.5, t.highlight);
     }
     let c = egui::pos2(rect.left() + 18.0, cy);
-    let tri = if open {
-        [
-            egui::pos2(c.x - 3.5, c.y - 2.0),
-            egui::pos2(c.x + 3.5, c.y - 2.0),
-            egui::pos2(c.x, c.y + 2.5),
-        ]
-    } else {
-        [
-            egui::pos2(c.x - 2.0, c.y - 3.5),
-            egui::pos2(c.x - 2.0, c.y + 3.5),
-            egui::pos2(c.x + 2.5, c.y),
-        ]
-    };
-    p.add(egui::Shape::convex_polygon(
-        tri.to_vec(),
-        t.text_secondary,
-        egui::Stroke::NONE,
-    ));
+    crate::widgets::disclosure(ui, resp.id, c, open, t.text_secondary);
     let mut x = rect.left() + 30.0;
     if show_date {
-        let date = p.layout_no_wrap(short_date(e.started_at), t.mono(10.5), when_col);
+        let date = p.layout_no_wrap(
+            short_date(e.started_at),
+            t.mono(crate::theme::scale::SMALL),
+            when_col,
+        );
         let w = date.size().x;
         p.galley(egui::pos2(x, cy - date.size().y / 2.0), date, when_col);
         x += 46.0_f32.max(w + 6.0);
     }
     let range = crate::timefmt::range(e.started_at, e.ended_at, &Local);
-    let range = p.layout_no_wrap(range, t.mono(10.5), when_col);
+    let range = p.layout_no_wrap(range, t.mono(crate::theme::scale::SMALL), when_col);
     // the widest 12-hour range ("11:00–11:09 am"), so the titles line up
     let col = p
-        .layout_no_wrap("00:00–00:00 am".to_owned(), t.mono(10.5), when_col)
+        .layout_no_wrap(
+            "00:00–00:00 am".to_owned(),
+            t.mono(crate::theme::scale::SMALL),
+            when_col,
+        )
         .size()
         .x;
     let w = range.size().x.max(col);
@@ -2779,10 +2879,13 @@ fn note_row(
     // `NOTE_ROW_TITLE_MIN` (the filing chip always: it comes first, cut with … when it is
     // wider than that)
     let chip_w = |text: &str| {
-        p.layout_no_wrap(text.to_owned(), t.font(10.5), t.text_secondary)
-            .size()
-            .x
-            + 12.0
+        p.layout_no_wrap(
+            text.to_owned(),
+            t.font(crate::theme::scale::SMALL),
+            t.text_secondary,
+        )
+        .size()
+        .x + 14.0
             + 4.0
     };
     let filing = filing.map(|nodes| filing_chip_label(nodes, e));
@@ -2812,7 +2915,7 @@ fn note_row(
     };
     let title = p.layout_no_wrap(
         e.title.clone(),
-        crate::theme::font_medium(ui.ctx(), 12.5),
+        crate::theme::font_medium(ui.ctx(), crate::theme::scale::BODY),
         title_col,
     );
     let clip = Rect::from_min_max(
@@ -2898,6 +3001,7 @@ pub fn episode_view(
             episode_card(ui, &t, state, e, nodes, &mut actions, "", None);
             ui.add_space(12.0);
         });
+    crate::widgets::paint_confetti(ui.ctx(), t.highlight);
     actions
 }
 
@@ -2906,7 +3010,10 @@ fn section_label(ui: &mut egui::Ui, t: &Tokens, text: &str) {
         ui.add_space(14.0);
         ui.label(
             RichText::new(text)
-                .font(crate::theme::font_medium(ui.ctx(), 11.0))
+                .font(crate::theme::font_medium(
+                    ui.ctx(),
+                    crate::theme::scale::LABEL,
+                ))
                 .color(t.text_tertiary),
         );
     });
@@ -3408,11 +3515,18 @@ pub fn confirm_delete_popup(
         .fixed_pos(at)
         .constrain(true)
         .show(ctx, |ui| {
+            let op = crate::widgets::pop_in(
+                ctx,
+                ui.layer_id(),
+                egui::Id::new(("delete-confirm", id)),
+                egui::Rect::from_min_size(at, egui::vec2(320.0, 80.0)),
+            );
+            ui.set_opacity(op);
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_max_width(320.0);
                 ui.label(
                     RichText::new(format!("Delete “{title}”?"))
-                        .size(12.0)
+                        .size(crate::theme::scale::BODY)
                         .color(t.text),
                 );
                 ui.label(

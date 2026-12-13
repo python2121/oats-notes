@@ -209,6 +209,37 @@ pub fn install_with(ctx: &egui::Context, font: FontChoice) -> String {
     install_fonts(ctx, font)
 }
 
+/// Which token set the window uses (Preferences ▸ Appearance).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Appearance {
+    /// Follow the system's dark / light setting (egui reports it per frame).
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl Appearance {
+    /// The token set for this choice given the system's current setting.
+    pub fn tokens(self, system_dark: bool) -> Tokens {
+        match self {
+            Appearance::System if system_dark => Tokens::dark(),
+            Appearance::System | Appearance::Light => Tokens::light(),
+            Appearance::Dark => Tokens::dark(),
+        }
+    }
+}
+
+/// Swap the token set (keeps the fonts): `apply_appearance` once per frame is cheap — it only
+/// re-installs when the set would change (`Tokens::dark` differs from what is stored).
+pub fn apply_appearance(ctx: &egui::Context, appearance: Appearance) {
+    let system_dark = ctx.input(|i| i.raw.system_theme) != Some(egui::Theme::Light);
+    let want = appearance.tokens(system_dark);
+    if Tokens::get(ctx).dark != want.dark {
+        install_tokens(ctx, want);
+    }
+}
+
 /// SF Pro `GRAD` axis value (400 = the font's default, 1000 = max) compensating for egui's
 /// lighter rasterization.
 const SYSTEM_FONT_GRADE: f32 = 600.0;

@@ -8,7 +8,7 @@
 use egui::{Rect, Response};
 use oats_core::Store;
 
-use crate::theme::Tokens;
+use crate::theme::{CARD_RADIUS, Tokens, scale};
 
 /// The drag-and-drop payload: the note (episode id) being dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +95,7 @@ pub fn drag_source(ui: &egui::Ui, t: &Tokens, resp: &Response, id: i64, title: &
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.label(
                         egui::RichText::new(format!("Merge “{title}” into…"))
-                            .size(11.5)
+                            .size(scale::LABEL)
                             .color(t.text_secondary),
                     );
                 });
@@ -135,73 +135,90 @@ pub fn confirm_popup(
     let c = confirm.as_mut()?;
     let mut out = None;
     let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    egui::Area::new(egui::Id::new("merge-confirm"))
+    let id = egui::Id::new("merge-confirm");
+    let layer = egui::LayerId::new(egui::Order::Foreground, id);
+    // the scale's centre: last frame's rect, else a guess (not laid out yet)
+    let guess = ctx
+        .memory(|m| m.area_rect(id))
+        .unwrap_or_else(|| Rect::from_min_size(c.at, egui::vec2(320.0, 80.0)));
+    // the second question pops in afresh
+    let pop_id = id.with(c.asking_edits);
+    let shadow = ctx.global_style().visuals.popup_shadow;
+    egui::Area::new(id)
         .order(egui::Order::Foreground)
         .fixed_pos(c.at)
         .constrain(true)
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(320.0);
-                if !c.asking_edits {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Merge “{}” into “{}”?",
-                            c.dragged_title, c.into_title
-                        ))
-                        .size(12.0)
-                        .color(t.text),
-                    );
-                    ui.label(
-                        egui::RichText::new("Undo not available.")
-                            .size(11.0)
-                            .color(t.text_tertiary),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.button("Yes").clicked() {
-                            if c.edited {
-                                c.asking_edits = true;
-                            } else {
-                                out = Some(MergeAction {
-                                    dragged: c.dragged,
-                                    into: c.into,
-                                    reinterpret: true,
-                                });
-                            }
-                        }
-                        if ui.button("No").clicked() {
-                            close = true;
-                        }
-                    });
-                } else {
-                    ui.label(
-                        egui::RichText::new("Replace your edits?")
-                            .size(12.0)
+            ui.set_opacity(crate::widgets::pop_in(ctx, layer, pop_id, guess));
+            // the pop-up card recipe (the toasts' too)
+            egui::Frame::new()
+                .fill(t.chrome)
+                .stroke(egui::Stroke::new(1.0, t.button_border))
+                .corner_radius(CARD_RADIUS)
+                .shadow(shadow)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_max_width(320.0);
+                    if !c.asking_edits {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Merge “{}” into “{}”?",
+                                c.dragged_title, c.into_title
+                            ))
+                            .size(scale::BODY)
                             .color(t.text),
-                    );
-                    ui.label(
-                        egui::RichText::new(
-                            "You edited one of these notes. Yes re-interprets the merged note \
-                             (your text is replaced); Keep my text merges without.",
-                        )
-                        .size(11.0)
-                        .color(t.text_tertiary),
-                    );
-                    ui.horizontal(|ui| {
-                        for (label, reinterpret) in [("Yes", true), ("Keep my text", false)] {
-                            if ui.button(label).clicked() {
-                                out = Some(MergeAction {
-                                    dragged: c.dragged,
-                                    into: c.into,
-                                    reinterpret,
-                                });
+                        );
+                        ui.label(
+                            egui::RichText::new("Undo not available.")
+                                .size(scale::LABEL)
+                                .color(t.text_tertiary),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("Yes").clicked() {
+                                if c.edited {
+                                    c.asking_edits = true;
+                                } else {
+                                    out = Some(MergeAction {
+                                        dragged: c.dragged,
+                                        into: c.into,
+                                        reinterpret: true,
+                                    });
+                                }
                             }
-                        }
-                        if ui.button("Cancel").clicked() {
-                            close = true;
-                        }
-                    });
-                }
-            });
+                            if ui.button("No").clicked() {
+                                close = true;
+                            }
+                        });
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Replace your edits?")
+                                .size(scale::BODY)
+                                .color(t.text),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "You edited one of these notes. Yes re-interprets the merged note \
+                             (your text is replaced); Keep my text merges without.",
+                            )
+                            .size(scale::LABEL)
+                            .color(t.text_tertiary),
+                        );
+                        ui.horizontal(|ui| {
+                            for (label, reinterpret) in [("Yes", true), ("Keep my text", false)] {
+                                if ui.button(label).clicked() {
+                                    out = Some(MergeAction {
+                                        dragged: c.dragged,
+                                        into: c.into,
+                                        reinterpret,
+                                    });
+                                }
+                            }
+                            if ui.button("Cancel").clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                });
         });
     if out.is_some() || close {
         *confirm = None;

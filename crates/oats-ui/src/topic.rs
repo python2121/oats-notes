@@ -4,12 +4,12 @@
 //! view pref; Escape or × closes it.
 
 use chrono::Local;
-use egui::{Align2, RichText, Sense, pos2, vec2};
+use egui::{RichText, Sense, pos2, vec2};
 use oats_core::{Episode, Node};
 
 use crate::notes::{chip_max, node_path};
 use crate::sidebar::{HeaderIcon, header_icon};
-use crate::theme::Tokens;
+use crate::theme::{ROW_RADIUS, Tokens, scale};
 use crate::transcript::at;
 
 /// Height of the header bar.
@@ -52,19 +52,23 @@ pub fn topic_header(ui: &mut egui::Ui, state: &TopicState) -> bool {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let count_w = ui
                     .painter()
-                    .layout_no_wrap(count.clone(), t.font(11.5), t.text_secondary)
+                    .layout_no_wrap(count.clone(), t.font(scale::LABEL), t.text_secondary)
                     .size()
                     .x;
                 let title_w = ui.available_width() - count_w - ui.spacing().item_spacing.x;
                 let title = crate::widgets::truncated_galley(
                     ui,
                     format!("Tagged “{}”", state.topic),
-                    crate::theme::font_medium(ui.ctx(), 13.5),
+                    crate::theme::font_medium(ui.ctx(), scale::HEADING),
                     t.text,
                     title_w,
                 );
                 ui.add(egui::Label::new(title).selectable(false));
-                ui.label(RichText::new(count).size(11.5).color(t.text_secondary));
+                ui.label(
+                    RichText::new(count)
+                        .size(scale::LABEL)
+                        .color(t.text_secondary),
+                );
             });
         });
     });
@@ -76,13 +80,7 @@ pub fn topic_list(ui: &mut egui::Ui, state: &TopicState, nodes: &[Node]) -> Vec<
     let t = Tokens::get(ui.ctx());
     let mut actions = Vec::new();
     if state.episodes.is_empty() {
-        ui.painter().text(
-            ui.available_rect_before_wrap().center(),
-            Align2::CENTER_CENTER,
-            "No notes carry this topic any more.",
-            t.font(12.5),
-            t.text_tertiary,
-        );
+        crate::oat::empty_state(ui, &t, &format!("Nothing tagged “{}”", state.topic), None);
         return actions;
     }
     let year = chrono::Datelike::year(&Local::now());
@@ -98,7 +96,7 @@ pub fn topic_list(ui: &mut egui::Ui, state: &TopicState, nodes: &[Node]) -> Vec<
                 let rect = rect.translate(vec2(6.0, 0.0));
                 if ui.is_rect_visible(rect) {
                     if resp.hovered() {
-                        ui.painter().rect_filled(rect, 6.0, t.hover);
+                        ui.painter().rect_filled(rect, ROW_RADIUS, t.hover);
                     }
                     let date = at(e.started_at, &Local)
                         .map(|d| {
@@ -125,20 +123,24 @@ pub fn topic_list(ui: &mut egui::Ui, state: &TopicState, nodes: &[Node]) -> Vec<
                             chip_max(ui, &t, &node_path(nodes, n), true, max);
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(date).size(11.5).color(t.text_secondary));
+                            ui.label(
+                                RichText::new(date)
+                                    .size(scale::SMALL)
+                                    .color(t.text_secondary),
+                            );
                             ui.label(
                                 RichText::new(crate::timefmt::range(
                                     e.started_at,
                                     e.ended_at,
                                     &Local,
                                 ))
-                                .font(t.mono(10.5))
+                                .font(t.mono(scale::SMALL))
                                 .color(t.text_tertiary),
                             );
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(&e.title)
-                                        .font(crate::theme::font_medium(ui.ctx(), 13.0))
+                                        .font(crate::theme::font_medium(ui.ctx(), scale::BODY))
                                         .color(t.text),
                                 )
                                 .selectable(false)

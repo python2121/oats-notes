@@ -476,7 +476,10 @@ pub fn sidebar_panel(
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new("OatsNotes")
-                .font(crate::theme::font_medium(ui.ctx(), 13.0))
+                .font(crate::theme::font_medium(
+                    ui.ctx(),
+                    crate::theme::scale::BODY,
+                ))
                 .color(t.text),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -511,6 +514,7 @@ pub fn sidebar_panel(
             } else {
                 Mark::Plain
             },
+            Some(v),
         );
         reveal(ui, state, &SidebarRow::View(v), &resp, view == v);
         if resp.clicked() {
@@ -605,6 +609,7 @@ pub fn sidebar_panel(
                     depth,
                     disclosure,
                     today.node_mark(n.id),
+                    None,
                 );
                 let kind = match n.kind {
                     NodeKind::Category => "Category",
@@ -669,22 +674,39 @@ pub fn sidebar_panel(
                     }
                 });
                 if n.parent_id.is_none() && !has_children(nodes, n.id) {
-                    empty_row(ui, &t, "No projects yet");
+                    empty_row(ui, &t, "Nothing filed here yet");
                 }
                 // the project's notes layer slides open under its row and closed into it
                 let layer_open = is_project && state.episodes_open.contains(&n.id);
                 let layer = egui::Id::new(("sidebar-notes", n.id));
                 if is_project && !project_eps.is_empty() {
                     crate::widgets::reveal(ui, layer, layer_open, |ui| {
-                        for ep in project_eps {
-                            let r = episode_row(
-                                ui,
-                                &t,
-                                ep,
-                                focus_episode == Some(ep.id),
-                                depth + 1,
-                                today.episode_mark(ep),
+                        // a note the brain has just filed slides open under the project
+                        // with a honey glow that fades (nothing on the list's first frame)
+                        let ids: Vec<i64> = project_eps.iter().map(|e| e.id).collect();
+                        let list = egui::Id::new(("sidebar-notes-seen", n.id));
+                        for id in crate::widgets::newly_seen(ui.ctx(), list, &ids) {
+                            crate::widgets::born(ui.ctx(), crate::widgets::born_key(), id);
+                            crate::widgets::reveal_from_closed(
+                                ui.ctx(),
+                                egui::Id::new(("sidebar-note-slot", id)),
+                                t.row_h,
                             );
+                        }
+                        for ep in project_eps {
+                            let slot = egui::Id::new(("sidebar-note-slot", ep.id));
+                            let Some(r) = crate::widgets::reveal(ui, slot, true, |ui| {
+                                episode_row(
+                                    ui,
+                                    &t,
+                                    ep,
+                                    focus_episode == Some(ep.id),
+                                    depth + 1,
+                                    today.episode_mark(ep),
+                                )
+                            }) else {
+                                continue;
+                            };
                             let row = SidebarRow::Episode {
                                 episode: ep.id,
                                 project: n.id,
@@ -813,7 +835,7 @@ fn empty_row(ui: &mut egui::Ui, t: &Tokens, label: &str) {
             pos2(rect.left() + 12.0 + 14.0 + 12.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            t.font(11.5),
+            t.font(crate::theme::scale::LABEL),
             t.text_tertiary,
         );
     }
@@ -859,9 +881,16 @@ fn episode_row(
     let p = ui.painter();
     let fill_rect = rect.shrink2(vec2(2.0, 1.0));
     if selected {
-        p.rect_filled(fill_rect, 6.0, t.accent_alpha(0.2));
+        p.rect_filled(fill_rect, crate::theme::ROW_RADIUS, t.accent_alpha(0.16));
     } else if resp.hovered() || resp.context_menu_opened() {
-        p.rect_filled(fill_rect, 6.0, t.hover);
+        p.rect_filled(fill_rect, crate::theme::ROW_RADIUS, t.hover);
+    }
+    if let Some(glow) = crate::widgets::born_glow(ui.ctx(), crate::widgets::born_key(), ep.id) {
+        p.rect_filled(
+            fill_rect,
+            crate::theme::ROW_RADIUS,
+            t.highlight_alpha(0.35 * glow),
+        );
     }
     let text_x = 12.0 + depth as f32 * 14.0 + 12.0;
     if mark == Mark::Latest {
@@ -872,14 +901,18 @@ fn episode_row(
             t.highlight,
         );
     }
-    let d = p.layout_no_wrap(date, t.font(10.5), date_col);
+    let d = p.layout_no_wrap(date, t.font(crate::theme::scale::SMALL), date_col);
     let dw = d.size().x;
     p.galley(
         pos2(rect.right() - 8.0 - dw, rect.center().y - d.size().y / 2.0),
         d,
         date_col,
     );
-    let galley = p.layout_no_wrap(ep.title.clone(), t.font(12.0), title_col);
+    let galley = p.layout_no_wrap(
+        ep.title.clone(),
+        t.font(crate::theme::scale::BODY),
+        title_col,
+    );
     let clip = Rect::from_min_max(
         pos2(rect.left() + text_x, rect.top()),
         pos2(rect.right() - 8.0 - dw - 6.0, rect.bottom()),
@@ -904,7 +937,10 @@ fn group_label(ui: &mut egui::Ui, t: &Tokens, text: &str) {
     ui.add_space(8.0);
     ui.label(
         egui::RichText::new(text)
-            .font(crate::theme::font_medium(ui.ctx(), 11.0))
+            .font(crate::theme::font_medium(
+                ui.ctx(),
+                crate::theme::scale::LABEL,
+            ))
             .color(t.text_tertiary),
     );
 }
@@ -919,8 +955,10 @@ pub const VIEW_ROWS: [(&str, View); 5] = [
     ("Media", View::Media),
 ];
 
-/// A 22 pt sidebar row: hover fill, the selected row in an accent-alpha fill, indented by
-/// `depth`, with a disclosure triangle (`Some(open)`) for rows that have children.
+/// A 22 pt sidebar row: hover fill, the selected row on a tinted fill with a 3 pt accent bar
+/// at its left, indented by `depth`, with a disclosure triangle (`Some(open)`, turning as it
+/// opens) for rows that have children, or a view's icon (`icon`) before its label.
+#[allow(clippy::too_many_arguments)]
 fn hover_row(
     ui: &mut egui::Ui,
     t: &Tokens,
@@ -929,6 +967,7 @@ fn hover_row(
     depth: usize,
     disclosure: Option<bool>,
     mark: Mark,
+    icon: Option<View>,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), t.row_h), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -937,41 +976,45 @@ fn hover_row(
     let p = ui.painter();
     let fill_rect = rect.shrink2(vec2(2.0, 1.0));
     if selected {
-        p.rect_filled(fill_rect, 6.0, t.accent_alpha(0.2));
+        p.rect_filled(fill_rect, crate::theme::ROW_RADIUS, t.accent_alpha(0.16));
+        p.rect_filled(
+            Rect::from_min_size(
+                pos2(fill_rect.left() + 2.0, fill_rect.top() + 4.0),
+                vec2(3.0, fill_rect.height() - 8.0),
+            ),
+            1.5,
+            t.accent,
+        );
     } else if resp.hovered() || resp.context_menu_opened() {
-        p.rect_filled(fill_rect, 6.0, t.hover);
+        p.rect_filled(fill_rect, crate::theme::ROW_RADIUS, t.hover);
     }
     let indent = 12.0 + depth as f32 * 14.0;
     let text_x = if depth > 0 || disclosure.is_some() {
         indent + 12.0
+    } else if icon.is_some() {
+        indent + 20.0
     } else {
         indent
     };
     if let Some(open) = disclosure {
         let c = pos2(rect.left() + indent + 4.0, rect.center().y);
-        let col = t.text_secondary;
-        let tri = if open {
-            [
-                pos2(c.x - 3.5, c.y - 2.0),
-                pos2(c.x + 3.5, c.y - 2.0),
-                pos2(c.x, c.y + 2.5),
-            ]
-        } else {
-            [
-                pos2(c.x - 2.0, c.y - 3.5),
-                pos2(c.x - 2.0, c.y + 3.5),
-                pos2(c.x + 2.5, c.y),
-            ]
-        };
-        p.add(egui::Shape::convex_polygon(tri.to_vec(), col, Stroke::NONE));
+        crate::widgets::disclosure(ui, resp.id, c, open, t.text_secondary);
     }
-    let size = if depth > 0 { 12.0 } else { 12.5 };
     let color = match mark {
         Mark::Latest | Mark::Today => t.highlight,
         Mark::Plain if depth > 0 => t.text_secondary,
         Mark::Plain => t.text,
     };
-    let galley = p.layout_no_wrap(label.to_owned(), t.font(size), color);
+    if let Some(v) = icon {
+        let col = if selected { t.accent } else { t.text_tertiary };
+        view_icon(p, v, pos2(rect.left() + indent + 7.0, rect.center().y), col);
+    }
+    let font = if depth == 0 && disclosure.is_some() {
+        crate::theme::font_medium(ui.ctx(), crate::theme::scale::BODY)
+    } else {
+        t.font(crate::theme::scale::BODY)
+    };
+    let galley = p.layout_no_wrap(label.to_owned(), font, color);
     let clip = Rect::from_min_max(
         pos2(rect.left() + text_x, rect.top()),
         pos2(rect.right() - 6.0, rect.bottom()),
@@ -985,6 +1028,65 @@ fn hover_row(
         color,
     );
     resp
+}
+
+/// A view's 14 pt glyph, centred at `c`: a waveform (Transcripts), a note (All notes), a
+/// month grid (Calendar), a ticked circle (Todos), a play triangle (Media). Hand-drawn like
+/// the header icons, 1.5 pt strokes.
+fn view_icon(p: &egui::Painter, view: View, c: egui::Pos2, col: egui::Color32) {
+    let stroke = Stroke::new(1.5, col);
+    match view {
+        View::Transcripts => {
+            for (i, h) in crate::oat::BARS.iter().enumerate() {
+                let x = c.x - 4.5 + i as f32 * 3.0;
+                let h = h * 22.0;
+                p.line_segment([pos2(x, c.y - h / 2.0), pos2(x, c.y + h / 2.0)], stroke);
+            }
+        }
+        View::Notes => {
+            let r = Rect::from_center_size(c, vec2(10.0, 12.0));
+            p.rect_stroke(r, 2.0, stroke, egui::StrokeKind::Middle);
+            for dy in [-2.0, 1.0] {
+                p.line_segment(
+                    [
+                        pos2(r.left() + 2.5, c.y + dy),
+                        pos2(r.right() - 2.5, c.y + dy),
+                    ],
+                    Stroke::new(1.2, col),
+                );
+            }
+        }
+        View::Calendar => {
+            let r = Rect::from_center_size(c, vec2(12.0, 11.0));
+            p.rect_stroke(r, 2.0, stroke, egui::StrokeKind::Middle);
+            p.line_segment(
+                [
+                    pos2(r.left(), r.top() + 3.5),
+                    pos2(r.right(), r.top() + 3.5),
+                ],
+                stroke,
+            );
+            p.circle_filled(pos2(c.x - 2.0, c.y + 2.0), 1.0, col);
+            p.circle_filled(pos2(c.x + 2.0, c.y + 2.0), 1.0, col);
+        }
+        View::Todos => {
+            p.circle_stroke(c, 6.0, stroke);
+            p.line_segment([pos2(c.x - 2.8, c.y), pos2(c.x - 0.8, c.y + 2.2)], stroke);
+            p.line_segment(
+                [pos2(c.x - 0.8, c.y + 2.2), pos2(c.x + 3.0, c.y - 2.2)],
+                stroke,
+            );
+        }
+        View::Media => {
+            let pts = vec![
+                pos2(c.x - 4.0, c.y - 6.0),
+                pos2(c.x + 6.0, c.y),
+                pos2(c.x - 4.0, c.y + 6.0),
+            ];
+            p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+        }
+        _ => {}
+    }
 }
 
 enum Field {
