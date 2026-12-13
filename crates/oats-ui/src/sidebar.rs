@@ -842,8 +842,8 @@ fn episode_row(
         }
     ));
     let (title_col, date_col) = match mark {
-        Mark::Latest => (t.accent, t.accent),
-        Mark::Today => (egui::Color32::WHITE, egui::Color32::WHITE),
+        Mark::Latest => (t.highlight, t.highlight),
+        Mark::Today => (t.text, t.highlight),
         Mark::Plain => (t.text_secondary, t.text_tertiary),
     };
     resp.widget_info(|| {
@@ -864,6 +864,14 @@ fn episode_row(
         p.rect_filled(fill_rect, 6.0, t.hover);
     }
     let text_x = 12.0 + depth as f32 * 14.0 + 12.0;
+    if mark == Mark::Latest {
+        // the most recent note carries a dot before its title
+        p.circle_filled(
+            pos2(rect.left() + text_x - 8.0, rect.center().y),
+            2.5,
+            t.highlight,
+        );
+    }
     let d = p.layout_no_wrap(date, t.font(10.5), date_col);
     let dw = d.size().x;
     p.galley(
@@ -887,27 +895,9 @@ fn episode_row(
     resp
 }
 
-/// The app's mark: an 18 pt rounded tile in the highlight colour with four waveform bars.
+/// The app's mark: the oat at 18 pt (`oat::mark`).
 fn brand_mark(ui: &mut egui::Ui, t: &Tokens) {
-    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let p = ui.painter();
-    p.rect_filled(rect, 5.0, t.highlight);
-    let ink = if t.dark {
-        t.canvas
-    } else {
-        egui::Color32::WHITE
-    };
-    let c = rect.center();
-    for (i, h) in [4.0_f32, 8.0, 11.0, 6.0].iter().enumerate() {
-        let x = c.x - 4.5 + i as f32 * 3.0;
-        p.line_segment(
-            [pos2(x, c.y - h / 2.0), pos2(x, c.y + h / 2.0)],
-            Stroke::new(1.6, ink),
-        );
-    }
+    crate::oat::mark(ui, t, 18.0);
 }
 
 fn group_label(ui: &mut egui::Ui, t: &Tokens, text: &str) {
@@ -977,8 +967,7 @@ fn hover_row(
     }
     let size = if depth > 0 { 12.0 } else { 12.5 };
     let color = match mark {
-        Mark::Latest => t.accent,
-        Mark::Today => egui::Color32::WHITE,
+        Mark::Latest | Mark::Today => t.highlight,
         Mark::Plain if depth > 0 => t.text_secondary,
         Mark::Plain => t.text,
     };

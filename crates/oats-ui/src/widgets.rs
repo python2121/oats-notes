@@ -102,31 +102,43 @@ pub fn check_box(
     let cs = child
         .style()
         .checkbox_style(&egui::widget_style::Classes::default(), resp.widget_state());
-    // egui's atom layout centres the icon in the square (a left-to-right layout's main
-    // alignment is Center), so the box sits in the middle of `rect`, not at its left
+    let t = crate::theme::Tokens::get(&ctx);
+    // a round box: a ring at rest that fills with the accent when checked, the tick in the
+    // canvas colour on it (egui's own square checkbox is replaced on purpose)
     let big = Rect::from_center_size(rect.center(), egui::Vec2::splat(cs.checkbox_size));
-    let small = Rect::from_center_size(big.center(), egui::Vec2::splat(cs.check_size));
-    child.painter().add(egui::epaint::RectShape::new(
-        big.expand(cs.checkbox_frame.inner_margin.left.into()),
-        cs.checkbox_frame.corner_radius,
-        cs.checkbox_frame.fill,
-        cs.checkbox_frame.stroke,
-        egui::StrokeKind::Inside,
-    ));
+    let small = Rect::from_center_size(big.center(), egui::Vec2::splat(cs.check_size * 0.9));
     let (scale, alpha) = if *checked {
         (egui::emath::easing::back_out(p), 1.0)
     } else {
         (1.0, p)
     };
+    let radius = big.width() / 2.0;
+    let ring = if resp.hovered() {
+        t.text_secondary
+    } else {
+        t.text_tertiary.gamma_multiply(0.8)
+    };
+    let ring = if enabled { ring } else { t.text_disabled };
+    child
+        .painter()
+        .circle_stroke(big.center(), radius - 0.75, egui::Stroke::new(1.5, ring));
+    if alpha > 0.0 {
+        let fill = (if enabled { t.accent } else { t.text_disabled }).gamma_multiply(alpha);
+        child.painter().circle_filled(big.center(), radius, fill);
+    }
     if scale > 0.0 && alpha > 0.0 {
-        let mut stroke = cs.check_stroke;
+        let ink = if t.dark { t.canvas } else { Color32::WHITE };
+        let mut stroke = egui::Stroke::new(1.8, ink);
         stroke.color = stroke.color.gamma_multiply(alpha);
         let small = Rect::from_center_size(small.center(), small.size() * scale);
         child.painter().add(egui::Shape::line(
             vec![
-                pos2(small.left(), small.center().y),
-                pos2(small.center().x, small.bottom()),
-                pos2(small.right(), small.top()),
+                pos2(small.left(), small.center().y + small.height() * 0.05),
+                pos2(
+                    small.center().x - small.width() * 0.1,
+                    small.bottom() - small.height() * 0.1,
+                ),
+                pos2(small.right(), small.top() + small.height() * 0.1),
             ],
             stroke,
         ));
@@ -138,6 +150,88 @@ pub fn check_box(
 pub const TICK_POP: f32 = 0.15;
 /// The tick's fade when a box is unchecked (seconds, linear).
 pub const TICK_FADE: f32 = 0.1;
+
+/// [`pop_in`]'s time (seconds, `cubic_out`).
+pub const POP_IN: f32 = 0.18;
+
+/// Scale a pop-up's layer in from 0.96 around `rect`'s centre over [`POP_IN`] after it is
+/// first laid out (`id` keys the start time, forgotten when the pop-up is not drawn for a
+/// frame), and fade the layer's content through the returned opacity (`1.0` once settled;
+/// pass it to `ui.set_opacity`). Nothing moves with [`motion`] off, and nothing repaints
+/// once the pop-up has settled.
+pub fn pop_in(ctx: &egui::Context, layer: egui::LayerId, id: egui::Id, rect: Rect) -> f32 {
+    if !motion(ctx) {
+        return 1.0;
+    }
+    let now = ctx.input(|i| i.time);
+    let frame = ctx.cumulative_frame_nr();
+    let key = id.with("pop-in");
+    let (start, _seen) = ctx
+        .data(|d| d.get_temp::<(f64, u64)>(key))
+        .filter(|(_, seen)| seen + 1 >= frame)
+        .unwrap_or((now, frame));
+    ctx.data_mut(|d| d.insert_temp(key, (start, frame)));
+    let t = ((now - start) / f64::from(POP_IN)).clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        let e = egui::emath::easing::cubic_out(t);
+        let s = 0.96 + 0.04 * e;
+        let c = rect.center().to_vec2();
+        ctx.set_transform_layer(
+            layer,
+            egui::emath::TSTransform::from_translation(c)
+                * egui::emath::TSTransform::from_scaling(s)
+                * egui::emath::TSTransform::from_translation(-c),
+        );
+        ctx.request_repaint();
+        (0.3 + 0.7 * e).min(1.0)
+    } else {
+        1.0
+    }
+}
+
+/// [`tick_up`]'s time (seconds, `cubic_out`).
+pub const TICK_UP: f32 = 0.3;
+
+/// A count that rolls to its new value: the number to DISPLAY for `target` this frame. The
+/// first sight of `id` shows `target` at once; a later change rolls from the number shown
+/// over [`TICK_UP`] (a change mid-roll continues from where the roll was). Repaints only
+/// while rolling.
+pub fn tick_up(ctx: &egui::Context, id: egui::Id, target: i64) -> i64 {
+    #[derive(Clone, Copy)]
+    struct Roll {
+        from: f64,
+        target: i64,
+        start: f64,
+    }
+    let key = id.with("tick-up");
+    if !motion(ctx) {
+        return target;
+    }
+    let now = ctx.input(|i| i.time);
+    let mut roll = ctx.data(|d| d.get_temp::<Roll>(key)).unwrap_or(Roll {
+        from: target as f64,
+        target,
+        start: now - f64::from(TICK_UP),
+    });
+    let shown_of = |r: &Roll| {
+        let t = ((now - r.start) / f64::from(TICK_UP)).clamp(0.0, 1.0) as f32;
+        let e = f64::from(egui::emath::easing::cubic_out(t));
+        r.from + (r.target as f64 - r.from) * e
+    };
+    if roll.target != target {
+        roll = Roll {
+            from: shown_of(&roll),
+            target,
+            start: now,
+        };
+    }
+    let shown = shown_of(&roll);
+    ctx.data_mut(|d| d.insert_temp(key, roll));
+    if now - roll.start < f64::from(TICK_UP) {
+        ctx.request_repaint();
+    }
+    shown.round() as i64
+}
 
 /// Whether anything moves: egui's `animation_time` of 0 (tests, a reduced-motion setup) turns
 /// every animation here into an instant change.

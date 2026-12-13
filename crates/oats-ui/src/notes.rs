@@ -913,6 +913,9 @@ fn summary_block(ui: &mut egui::Ui, t: &Tokens, summary: &str, hl: &str) {
 }
 
 /// A small rounded chip.
+/// A chip's height: a true pill (its radius is half of it).
+pub const CHIP_H: f32 = 18.0;
+
 pub fn chip(ui: &mut egui::Ui, t: &Tokens, text: &str, accent: bool) -> egui::Response {
     chip_max(ui, t, text, accent, f32::INFINITY)
 }
@@ -934,7 +937,7 @@ pub fn chip_max(
         max_w - 12.0,
     );
     let elided = galley.elided;
-    let size = vec2(galley.size().x + 12.0, 16.0);
+    let size = vec2(galley.size().x + 14.0, CHIP_H);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::hover());
     if elided {
         resp = resp.on_hover_text(text);
@@ -945,7 +948,7 @@ pub fn chip_max(
         } else {
             t.hover
         };
-        ui.painter().rect_filled(rect, 8.0, fill);
+        ui.painter().rect_filled(rect, CHIP_H / 2.0, fill);
         ui.painter().galley(
             rect.center() - galley.size() / 2.0,
             galley,
@@ -960,11 +963,11 @@ fn topic_chip(ui: &mut egui::Ui, t: &Tokens, text: &str) -> egui::Response {
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), t.font(10.5), t.text_secondary);
-    let size = vec2(galley.size().x + 12.0, 16.0);
+    let size = vec2(galley.size().x + 14.0, CHIP_H);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if resp.hovered() { t.pressed } else { t.hover };
-        ui.painter().rect_filled(rect, 8.0, fill);
+        ui.painter().rect_filled(rect, CHIP_H / 2.0, fill);
         let col = if resp.hovered() {
             t.text
         } else {
@@ -1000,30 +1003,23 @@ fn brain_button(
         let galley = ui.painter().layout_no_wrap(
             text.clone(),
             egui::FontId::proportional(11.5),
-            t.text_tertiary,
+            t.highlight,
         );
-        let size = egui::vec2(galley.size().x + 30.0, galley.size().y + 6.0);
+        let size = egui::vec2(galley.size().x + 30.0, galley.size().y + 8.0);
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
-        ui.painter().rect_stroke(
-            rect,
-            4.0,
-            egui::Stroke::new(1.0, t.button_border),
-            egui::StrokeKind::Inside,
+        ui.painter()
+            .rect_filled(rect, crate::theme::ROW_RADIUS, t.highlight_alpha(0.12));
+        egui::Spinner::new().size(10.0).color(t.highlight).paint_at(
+            ui,
+            egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 13.0, rect.center().y),
+                egui::vec2(10.0, 10.0),
+            ),
         );
-        egui::Spinner::new()
-            .size(10.0)
-            .color(t.text_secondary)
-            .paint_at(
-                ui,
-                egui::Rect::from_center_size(
-                    egui::pos2(rect.left() + 13.0, rect.center().y),
-                    egui::vec2(10.0, 10.0),
-                ),
-            );
         ui.painter().galley(
             egui::pos2(rect.left() + 23.0, rect.center().y - galley.size().y / 2.0),
             galley,
-            t.text_tertiary,
+            t.highlight,
         );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, false, &text));
         return false;
@@ -1079,7 +1075,12 @@ fn brain_strip(
                 .backlog_line()
                 .unwrap_or_else(|| status.last_run_line()),
         };
-        ui.add(egui::Label::new(RichText::new(line).color(t.text_secondary).size(11.0)).truncate());
+        let line_col = if status.running.is_some() {
+            t.highlight
+        } else {
+            t.text_secondary
+        };
+        ui.add(egui::Label::new(RichText::new(line).color(line_col).size(11.0)).truncate());
     });
     inset_wrapped(ui, 8.0, 8.0, |ui| {
         ui.label(
@@ -1461,7 +1462,7 @@ pub(crate) fn episode_card(
         fill,
         egui::Shape::rect_filled(
             rect,
-            10.0,
+            crate::theme::CARD_RADIUS,
             t.inset.gamma_multiply(if e.low_signal { 0.5 } else { 1.0 }),
         ),
     );
@@ -1735,11 +1736,13 @@ fn edit_card(
         egui::pos2(left + 6.0, inner.rect.top()),
         egui::pos2(right - 6.0, inner.rect.bottom()),
     );
-    ui.painter()
-        .set(fill, egui::Shape::rect_filled(rect, 10.0, t.inset));
+    ui.painter().set(
+        fill,
+        egui::Shape::rect_filled(rect, crate::theme::CARD_RADIUS, t.inset),
+    );
     ui.painter().rect_stroke(
         rect,
-        10.0,
+        crate::theme::CARD_RADIUS,
         egui::Stroke::new(1.0, t.accent_alpha(0.6)),
         egui::StrokeKind::Inside,
     );
@@ -1768,8 +1771,11 @@ fn focus_card(ui: &mut egui::Ui, t: &Tokens, state: &mut NotesState, id: i64, re
         state.flash = None;
         return;
     }
-    ui.painter()
-        .rect_filled(rect, 10.0, t.accent_alpha(0.28 * left as f32));
+    ui.painter().rect_filled(
+        rect,
+        crate::theme::CARD_RADIUS,
+        t.highlight_alpha(0.25 * left as f32),
+    );
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(33));
 }
@@ -2720,8 +2726,8 @@ fn note_row(
         return resp.clicked();
     }
     let (when_col, latest) = match mark {
-        RowMark::Latest => (t.accent, true),
-        RowMark::Today => (egui::Color32::WHITE, false),
+        RowMark::Latest => (t.highlight, true),
+        RowMark::Today => (t.highlight, false),
         RowMark::Plain => (t.text_tertiary, false),
     };
     let p = ui.painter();
@@ -2729,6 +2735,10 @@ fn note_row(
         p.rect_filled(rect.shrink2(vec2(6.0, 1.0)), 4.0, t.hover);
     }
     let cy = rect.center().y;
+    if latest {
+        // the most recent note carries a dot at the row's left edge
+        p.circle_filled(egui::pos2(rect.left() + 8.0, cy), 2.5, t.highlight);
+    }
     let c = egui::pos2(rect.left() + 18.0, cy);
     let tri = if open {
         [
@@ -2794,7 +2804,7 @@ fn note_row(
     }
     let chips_left = rect.right() - 14.0 - chips_w;
     let title_col = if latest {
-        t.accent
+        t.highlight
     } else if e.low_signal {
         t.text_tertiary
     } else {

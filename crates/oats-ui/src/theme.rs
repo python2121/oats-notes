@@ -6,6 +6,26 @@
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Visuals};
 
+/// The type scale: five sizes, nothing in between. Page titles and day headings in the
+/// medium face ([`font_medium`]), the rest regular.
+pub mod scale {
+    /// A page's title ("Work › Export rewrite", "December 2026", "Todos").
+    pub const TITLE: f32 = 20.0;
+    /// A heading inside a page: day headings, "Completed (2)", a note card's title.
+    pub const HEADING: f32 = 14.0;
+    /// Body text: transcript lines, summaries, items, rows.
+    pub const BODY: f32 = 13.0;
+    /// Section labels ("Next steps", "Decisions"), chips, meta lines, the status strip.
+    pub const LABEL: f32 = 11.0;
+    /// The smallest: dates in rows, tags, counts.
+    pub const SMALL: f32 = 10.5;
+}
+
+/// Corner radius of a note card and of every pop-up card.
+pub const CARD_RADIUS: f32 = 12.0;
+/// Corner radius of rows (sidebar, note rows, calendar tiles) and buttons.
+pub const ROW_RADIUS: f32 = 7.0;
+
 /// Colour and metric tokens. Fetched per frame with [`Tokens::get`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
@@ -148,6 +168,11 @@ impl Tokens {
     /// Primary text at `alpha`.
     pub fn text_alpha(&self, alpha: f32) -> Color32 {
         self.text.gamma_multiply(alpha)
+    }
+
+    /// The medium face at `size`.
+    pub fn medium(&self, ctx: &egui::Context, size: f32) -> FontId {
+        font_medium(ctx, size)
     }
 
     /// Body font.
@@ -334,7 +359,7 @@ pub fn install_tokens(ctx: &egui::Context, t: Tokens) {
     v.extreme_bg_color = t.field;
     v.faint_bg_color = t.inset;
     v.window_stroke = Stroke::new(1.0, t.button_border);
-    v.window_corner_radius = CornerRadius::same(10);
+    v.window_corner_radius = CornerRadius::same(CARD_RADIUS as u8);
     v.menu_corner_radius = CornerRadius::same(8);
     v.selection.bg_fill = t.accent.gamma_multiply(0.4);
     v.selection.stroke = Stroke::new(1.0, t.accent);
@@ -355,7 +380,11 @@ pub fn install_tokens(ctx: &egui::Context, t: Tokens) {
         active: t.pressed,
         open: t.hover,
     }
-    .apply_to(w, CornerRadius::same(6), Stroke::new(1.0, t.text));
+    .apply_to(
+        w,
+        CornerRadius::same(ROW_RADIUS as u8),
+        Stroke::new(1.0, t.text),
+    );
     w.noninteractive.bg_stroke = Stroke::new(1.0, t.divider);
     w.noninteractive.fg_stroke = Stroke::new(1.0, t.text_secondary);
     w.inactive.bg_stroke = Stroke::new(1.0, t.button_border);
@@ -370,20 +399,20 @@ pub fn install_tokens(ctx: &egui::Context, t: Tokens) {
         egui::Theme::Light
     });
     ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        s.spacing.button_padding = egui::vec2(10.0, 3.0);
+        s.spacing.item_spacing = egui::vec2(6.0, 5.0);
+        s.spacing.button_padding = egui::vec2(10.0, 4.0);
         s.spacing.interact_size.y = 20.0;
         s.spacing.menu_margin = egui::Margin::same(6);
         s.text_styles
-            .insert(egui::TextStyle::Body, FontId::proportional(12.5));
+            .insert(egui::TextStyle::Body, FontId::proportional(scale::BODY));
         s.text_styles
-            .insert(egui::TextStyle::Button, FontId::proportional(12.5));
+            .insert(egui::TextStyle::Button, FontId::proportional(scale::BODY));
         s.text_styles
-            .insert(egui::TextStyle::Small, FontId::proportional(10.5));
+            .insert(egui::TextStyle::Small, FontId::proportional(scale::SMALL));
         s.text_styles
             .insert(egui::TextStyle::Monospace, FontId::monospace(11.5));
         s.text_styles
-            .insert(egui::TextStyle::Heading, FontId::proportional(20.0));
+            .insert(egui::TextStyle::Heading, FontId::proportional(scale::TITLE));
         s.animation_time = 0.12;
         // Tooltips: a slightly longer hover before one appears, and NO grace period — moving to
         // another element hides the tooltip and starts the delay over (egui's default shows the

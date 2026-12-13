@@ -18,6 +18,7 @@ pub mod move_to;
 #[cfg(target_os = "macos")]
 pub mod native_menu;
 pub mod notes;
+pub mod oat;
 pub mod search;
 #[cfg(feature = "selftest")]
 pub mod selftest;
