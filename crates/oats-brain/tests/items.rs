@@ -377,3 +377,75 @@ fn a_meeting_link_heard_on_an_earlier_day_makes_a_series() {
     // no call at all
     assert!(interpret::series_hint(&f.s, &tree, &call_chunk(&f.s)).is_empty());
 }
+
+#[test]
+fn a_call_with_a_landing_page_link_is_matched_by_its_weekly_slot_not_by_the_link() {
+    let f = fixture();
+    let sid = f.s.begin_session(0, "e").unwrap();
+    // Teams in the browser: the same URL for every call
+    let link = "https://teams.cloud.microsoft/";
+    let seg = |day: u32, h: u32, m: u32| {
+        let t = local_ms(day, h, m, 0);
+        let r =
+            f.s.insert_segment_from(
+                sid,
+                t,
+                t + 4_000,
+                "them talking",
+                None,
+                AudioSourceKind::System,
+                None,
+            )
+            .unwrap();
+        f.s.set_segment_media(r.id, Some(MediaClass::Meeting), Some(link))
+            .unwrap();
+        f.s.segment(r.id).unwrap().unwrap()
+    };
+    let note = |row: &oats_core::TranscriptRow, title: &str, node: i64, low: bool| {
+        let ep =
+            f.s.insert_episode(
+                row.started_at,
+                row.ended_at,
+                &EpisodeContent {
+                    title: title.into(),
+                    node_id: Some(node),
+                    low_signal: low,
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        f.s.mark_segments_interpreted(&[row.id], ep.id, 1).unwrap();
+    };
+    // last week (the 20th, a Tuesday): the standing 10:00 call and an afternoon call, both
+    // through the same Teams page; two weeks back a low-signal note in the slot
+    note(&seg(20, 10, 0), "Weekly dev sync", f.devcall, false);
+    note(&seg(20, 15, 0), "Commerce pricing", f.commerce, false);
+    note(&seg(13, 10, 5), "Fragments", f.work, true);
+    let tree = f.s.nodes().unwrap();
+    let today = seg(27, 10, 12);
+    let chunk = Chunk {
+        started_at: today.started_at,
+        ended_at: today.ended_at,
+        segments: vec![today],
+    };
+    let hint = interpret::series_hint(&f.s, &tree, &chunk);
+    assert!(hint.contains("series: maybe"), "{hint}");
+    assert!(hint.contains("Weekly dev sync"), "{hint}");
+    assert!(
+        hint.contains(&format!("[{}] Development team call", f.devcall)),
+        "{hint}"
+    );
+    // the same link at another time is NOT the same meeting, and low-signal notes don't count
+    assert!(!hint.contains("Commerce pricing"), "{hint}");
+    assert!(!hint.contains("Fragments"), "{hint}");
+
+    // a call in a slot with no earlier notes gets no hint at all
+    let lone = seg(27, 17, 0);
+    let lone = Chunk {
+        started_at: lone.started_at,
+        ended_at: lone.ended_at,
+        segments: vec![lone],
+    };
+    assert!(interpret::series_hint(&f.s, &tree, &lone).is_empty());
+}

@@ -540,10 +540,18 @@ pub fn meeting_hint(chunk: &Chunk) -> &'static str {
 /// `meeting`-stamped system segments) was also heard on EARLIER days, it is a recurring
 /// meeting — the earlier notes and where they are filed are listed, so the note joins the
 /// series' project. Empty otherwise (no call, an app with no link, a first occurrence).
+///
+/// A call whose link names no meeting (Teams in the browser shows the same landing URL for
+/// every call; a desktop app gives no URL: [`crate::episodes::meeting_key_is_specific`]) is
+/// not matched by link — that made every Teams call "the same meeting" — but by its weekly
+/// slot instead ([`series_slot_hint`]).
 pub fn series_hint(store: &Store, tree: &[Node], chunk: &Chunk) -> String {
-    let Some(key) = chunk.meeting_key().filter(|k| !k.trim().is_empty()) else {
+    let Some(key) = chunk.meeting_key() else {
         return String::new();
     };
+    if !crate::episodes::meeting_key_is_specific(&key) {
+        return series_slot_hint(store, tree, chunk);
+    }
     // earlier DAYS: before the local midnight of the chunk's start
     let day_start = Local
         .timestamp_millis_opt(chunk.started_at)
@@ -567,6 +575,75 @@ pub fn series_hint(store: &Store, tree: &[Node], chunk: &Chunk) -> String {
          the earlier notes below are filed, when that project is named for the series), else \
          propose a new project named for the series; file each item under the project it \
          concerns.\n\nEarlier notes of this meeting:\n",
+    );
+    for e in &earlier {
+        let filed = e
+            .node_id
+            .and_then(|id| tree.iter().find(|n| n.id == id))
+            .map(|n| format!("filed under [{}] {}", n.id, n.name))
+            .unwrap_or_else(|| "not filed".to_owned());
+        s.push_str(&format!(
+            "- {} — {} — {filed}\n",
+            date(e.started_at, &Local),
+            e.title.replace('\n', " ")
+        ));
+    }
+    s.push('\n');
+    s
+}
+
+/// How many earlier weeks [`series_slot_hint`] looks back.
+pub const SERIES_SLOT_WEEKS: i64 = 4;
+/// How far from the call's local start time an earlier week's note may start and still be in
+/// the same weekly slot.
+pub const SERIES_SLOT_TOLERANCE_MIN: i64 = 20;
+
+/// The series hint for a call with no identifying link: the real notes (not low-signal, not
+/// media) that started in the same local weekday and time slot (± [`SERIES_SLOT_TOLERANCE_MIN`])
+/// on each of the last [`SERIES_SLOT_WEEKS`] weeks, with where they are filed. A standing
+/// meeting keeps its slot, but a slot can hold a different meeting, so the hint says "maybe"
+/// and leaves the judgement to the model. Empty when the chunk is no call or nothing matches.
+pub fn series_slot_hint(store: &Store, tree: &[Node], chunk: &Chunk) -> String {
+    if !chunk.has_known_meeting() {
+        return String::new();
+    }
+    let Some(start) = Local.timestamp_millis_opt(chunk.started_at).single() else {
+        return String::new();
+    };
+    let tol = SERIES_SLOT_TOLERANCE_MIN * 60_000;
+    let mut earlier: Vec<Episode> = Vec::new();
+    for k in 1..=SERIES_SLOT_WEEKS {
+        // the same LOCAL wall-clock time k weeks back (a DST change in between keeps the slot)
+        let Some(then) = chrono::Duration::try_weeks(k)
+            .and_then(|w| start.naive_local().checked_sub_signed(w))
+            .and_then(|n| Local.from_local_datetime(&n).earliest())
+        else {
+            continue;
+        };
+        let t = then.timestamp_millis();
+        let found = store
+            .episodes_between(t - tol, t + tol)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| {
+                (e.started_at - t).abs() <= tol
+                    && !e.low_signal
+                    && !e.is_media()
+                    && e.started_at < chunk.started_at
+            });
+        earlier.extend(found);
+    }
+    if earlier.is_empty() {
+        return String::new();
+    }
+    earlier.sort_by_key(|e| std::cmp::Reverse(e.started_at));
+    let mut s = String::from(
+        "# Series\n\nseries: maybe — this call's meeting link does not identify the meeting \
+         (the app shows the same page for every call), but notes were taken in the same weekly \
+         slot (same weekday and time) on earlier weeks. A standing meeting usually keeps its \
+         slot: if this is the same meeting (the same people and the same kind of agenda), file \
+         the note under the project of that series; if it is a different meeting that happens \
+         to share the slot, ignore this hint.\n\nEarlier notes in this slot:\n",
     );
     for e in &earlier {
         let filed = e
@@ -1099,10 +1176,16 @@ fn apply_interpretation_in_tx(
     // as a new episode instead (the scheduler already avoids picking one as the prior)
     let prior = prior.filter(|p| p.user_edited_at.is_none());
     let media = media_of(store, chunk);
-    let (node_id, new_nodes) = match &media {
+    // a revision of a note the user filed by hand keeps that filing (and proposes no project)
+    let pinned = match prior {
+        Some(p) if media.is_none() && store.episode_filed_by_user(p.id)? => Some(p.node_id),
+        _ => None,
+    };
+    let (node_id, new_nodes) = match (&media, pinned) {
         // a media episode never creates projects and has no node: the Media view
-        Some(_) => (None, Vec::new()),
-        None => resolve_node(store, tree, interp, max_new_nodes)?,
+        (Some(_), _) => (None, Vec::new()),
+        (None, Some(node)) => (node, Vec::new()),
+        (None, None) => resolve_node(store, tree, interp, max_new_nodes)?,
     };
     for n in &new_nodes {
         store.record_change(
@@ -1588,6 +1671,24 @@ pub fn review_request(
     }
 }
 
+/// What a review changed: one line per change (also recorded in `changes`) and the notes a
+/// merge left holding another note's conversation, which the scheduler re-interprets in place
+/// (a merge only moves segments: without the rewrite the survivor's summary, items and title
+/// would describe half of it).
+#[derive(Debug, Default)]
+pub struct ReviewOutcome {
+    pub lines: Vec<String>,
+    pub rewrite: Vec<i64>,
+}
+
+/// Whether a review action is filler the model emitted to satisfy the strict schema rather
+/// than a change it wants ("Skip: keep. (placeholder)" marked a real note low-signal; a
+/// "placeholder" merge folded a podcast into a call): never applied.
+pub fn is_placeholder_action(a: &Action) -> bool {
+    let r = a.reason.as_deref().unwrap_or("").to_lowercase();
+    r.contains("placeholder") || r.trim_start().starts_with("skip")
+}
+
 /// Apply review actions; returns one line per change made (also recorded in `changes`).
 pub fn apply_review(
     store: &Store,
@@ -1597,10 +1698,33 @@ pub fn apply_review(
     run_id: Option<i64>,
     now_ms: i64,
 ) -> Result<Vec<String>, StoreError> {
+    Ok(apply_review_full(store, tree, episodes, actions, run_id, now_ms)?.lines)
+}
+
+/// [`apply_review`] plus the notes to rewrite after a merge ([`ReviewOutcome::rewrite`]).
+///
+/// Guards beyond the model's judgement: placeholder actions are dropped; a merge of a real
+/// note and a low-signal one keeps the REAL note (the model's direction is swapped if needed:
+/// a call's opener judged low-signal once swallowed the call that followed it), never involves
+/// a hand-edited note, and never mixes media with conversation; `set_node` never re-files a
+/// note the user filed by hand ([`Store::episode_filed_by_user`]) nor a media note;
+/// `mark_low_signal` leaves media notes alone (they live in the Media view anyway).
+pub fn apply_review_full(
+    store: &Store,
+    tree: &[Node],
+    episodes: &[Episode],
+    actions: &Actions,
+    run_id: Option<i64>,
+    now_ms: i64,
+) -> Result<ReviewOutcome, StoreError> {
     let mut done = Vec::new();
+    let mut rewrite: Vec<i64> = Vec::new();
     let mut gone: Vec<i64> = Vec::new();
     let ep = |id: i64| episodes.iter().find(|e| e.id == id);
     for a in &actions.actions {
+        if is_placeholder_action(a) {
+            continue;
+        }
         let reason = a.reason.clone().unwrap_or_default();
         match a.kind.as_str() {
             "merge_episodes" => {
@@ -1613,16 +1737,30 @@ pub fn apply_review(
                 let (Some(f), Some(i)) = (ep(from), ep(into)) else {
                     continue;
                 };
-                // merging deletes `from`: a note the user edited by hand is never merged away
-                if f.user_edited_at.is_some() {
+                // the real note survives a merge with a low-signal one
+                let (from, into, f, i) = if i.low_signal && !f.low_signal {
+                    (into, from, i, f)
+                } else {
+                    (from, into, f, i)
+                };
+                // a hand-edited note is never merged away, nor has a merge rewrite its text
+                if f.user_edited_at.is_some() || i.user_edited_at.is_some() {
                     continue;
                 }
                 // media and conversation are never merged into each other
-                if store.episode_kind(from)? != store.episode_kind(into)? {
+                let kind = store.episode_kind(into)?;
+                if store.episode_kind(from)? != kind {
                     continue;
                 }
                 store.merge_episodes(from, into)?;
                 gone.push(from);
+                rewrite.retain(|&r| r != from);
+                if kind.as_deref() != Some(EPISODE_MEDIA)
+                    && !i.low_signal
+                    && !rewrite.contains(&into)
+                {
+                    rewrite.push(into);
+                }
                 let d = format!("Merged episode '{}' into '{}' — {reason}", f.title, i.title);
                 store.record_change(
                     run_id,
@@ -1648,6 +1786,10 @@ pub fn apply_review(
                 if store.episode_kind(id)?.as_deref() == Some(EPISODE_MEDIA) {
                     continue;
                 }
+                // where the user filed a note by hand is final
+                if store.episode_filed_by_user(id)? {
+                    continue;
+                }
                 store.set_episode_node(id, Some(node))?;
                 let d = format!("Filed '{}' under '{}' — {reason}", e.title, n.name);
                 store.record_change(
@@ -1663,7 +1805,7 @@ pub fn apply_review(
             "mark_low_signal" => {
                 let Some(id) = a.episode_id else { continue };
                 let Some(e) = ep(id) else { continue };
-                if e.low_signal {
+                if e.low_signal || store.episode_kind(id)?.as_deref() == Some(EPISODE_MEDIA) {
                     continue;
                 }
                 store.set_episode_low_signal(id, true)?;
@@ -1700,7 +1842,10 @@ pub fn apply_review(
             _ => {}
         }
     }
-    Ok(done)
+    Ok(ReviewOutcome {
+        lines: done,
+        rewrite,
+    })
 }
 
 // ---- reorganisation (tier 3) --------------------------------------------------------------
@@ -2273,6 +2418,59 @@ mod tests {
     }
 
     #[test]
+    fn a_revision_keeps_where_the_user_filed_the_note_and_proposes_no_project() {
+        let (s, tree, chunk) = seeded();
+        let work = s.categories().unwrap()[0].id;
+        let v = |new_project: serde_json::Value| {
+            parse_interpretation(&json!({
+                "title": "Sync", "summary": "x", "low_signal": false, "node_id": null,
+                "new_project": new_project, "new_topic": null, "decisions": [],
+                "action_items": [], "topics": [], "events": []
+            }))
+            .unwrap()
+        };
+        let first = apply_interpretation(
+            &s,
+            &tree,
+            &chunk,
+            &v(json!(null)),
+            None,
+            "sonnet",
+            None,
+            None,
+            3,
+            1_000,
+        )
+        .unwrap();
+        let mine = s
+            .add_node(Some(work), NodeKind::Project, "Eng call", "", Origin::User)
+            .unwrap();
+        assert!(s.move_episode(first.episode.id, mine.id, 1_500).unwrap());
+        let nodes_before = s.nodes().unwrap().len();
+        let tree = s.nodes().unwrap();
+        let prior = s.episode(first.episode.id).unwrap().unwrap();
+        let revised = apply_interpretation(
+            &s,
+            &tree,
+            &chunk,
+            &v(json!({"name": "Some new home", "parent_id": work, "description": ""})),
+            Some(&prior),
+            "sonnet",
+            None,
+            None,
+            3,
+            2_000,
+        )
+        .unwrap();
+        assert_eq!(revised.episode.node_id, Some(mine.id));
+        assert_eq!(
+            s.nodes().unwrap().len(),
+            nodes_before,
+            "no project proposed"
+        );
+    }
+
+    #[test]
     fn a_revision_keeps_the_completion_of_unchanged_action_items() {
         let (s, tree, chunk) = seeded();
         let v = |items: serde_json::Value| {
@@ -2590,6 +2788,73 @@ mod tests {
         assert!(lines.is_empty(), "{lines:?}");
         assert!(s.changes(10).unwrap().is_empty());
         assert_eq!(s.node(p.id).unwrap().unwrap().parent_id, Some(work));
+    }
+
+    #[test]
+    fn the_review_keeps_hand_filing_skips_placeholders_and_keeps_the_real_note_of_a_merge() {
+        let (s, _, _) = seeded();
+        let work = s.categories().unwrap()[0].id;
+        let series = s
+            .add_node(Some(work), NodeKind::Project, "Eng call", "", Origin::User)
+            .unwrap();
+        let topic = s
+            .add_node(Some(work), NodeKind::Project, "Commerce", "", Origin::Auto)
+            .unwrap();
+        let note = |t: &str, start: i64, node: Option<i64>, low: bool| {
+            s.insert_episode(
+                start,
+                start + 100,
+                &EpisodeContent {
+                    title: t.into(),
+                    summary: "s".into(),
+                    node_id: node,
+                    low_signal: low,
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap()
+        };
+        // the user moved the call into its series; the review wants it under Commerce
+        let call = note("Ford delays", 0, Some(topic.id), false);
+        assert!(s.move_episode(call.id, series.id, 5).unwrap());
+        // a call's opener judged low-signal, then the call itself
+        let opener = note("Starting a call", 1_000, None, true);
+        let body = note("Handoff and phasing", 1_200, Some(topic.id), false);
+        // two real halves of one conversation
+        let a = note("Margins", 2_000, Some(topic.id), false);
+        let b = note("Wrap-up", 2_200, Some(topic.id), false);
+        let real = note("Reminder for Jake", 3_000, None, false);
+        let episodes = s.episodes_between(0, 10_000).unwrap();
+        let tree = s.nodes().unwrap();
+        let actions: Actions = serde_json::from_value(json!({"actions": [
+            {"kind": "set_node", "episode_id": call.id, "node_id": topic.id, "reason": "mostly Commerce"},
+            {"kind": "mark_low_signal", "episode_id": real.id, "reason": "Skip: keep. (placeholder)"},
+            {"kind": "merge_episodes", "from": body.id, "into": opener.id, "reason": "same call"},
+            {"kind": "merge_episodes", "from": b.id, "into": a.id, "reason": "closing part"}
+        ]}))
+        .unwrap();
+        let out = apply_review_full(&s, &tree, &episodes, &actions, None, 20).unwrap();
+        assert_eq!(out.lines.len(), 2, "{:?}", out.lines);
+        let ep = |id| s.episode(id).unwrap();
+        assert_eq!(
+            ep(call.id).unwrap().node_id,
+            Some(series.id),
+            "hand filing kept"
+        );
+        assert!(!ep(real.id).unwrap().low_signal, "placeholder not applied");
+        // the opener went into the real call, which survives and is rewritten
+        assert!(ep(opener.id).is_none());
+        let kept = ep(body.id).unwrap();
+        assert_eq!(
+            (kept.node_id, kept.started_at, kept.low_signal),
+            (Some(topic.id), 1_000, false)
+        );
+        assert!(ep(b.id).is_none());
+        assert_eq!(out.rewrite, vec![body.id, a.id]);
+        // the plain wrapper reports the same lines
+        let none = apply_review(&s, &tree, &[], &actions, None, 21).unwrap();
+        assert!(none.is_empty());
     }
 
     #[test]

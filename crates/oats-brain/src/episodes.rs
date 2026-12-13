@@ -137,6 +137,21 @@ pub fn meeting_key(r: &TranscriptRow) -> Option<String> {
         .then(|| r.media_ref.clone().unwrap_or_default())
 }
 
+/// Whether a meeting key (a call page's URL) names ONE meeting, so that hearing it again on a
+/// later day means the same standing meeting. A link whose path is empty or `/` (query and
+/// fragment ignored) is the app's landing page — Teams in the browser shows
+/// `https://teams.cloud.microsoft/` for every call — and identifies nothing; neither does an
+/// empty key (a desktop meeting app, no URL). `https://meet.google.com/abc-defg-hij` does.
+pub fn meeting_key_is_specific(key: &str) -> bool {
+    let key = key.trim();
+    let rest = key.split_once("://").map(|(_, r)| r).unwrap_or(key);
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    match rest.split_once('/') {
+        None => false,
+        Some((host, path)) => !host.is_empty() && !path.trim_matches('/').is_empty(),
+    }
+}
+
 /// The meeting a run of segments belongs to: the key of its first meeting-stamped segment.
 pub fn meeting_key_of(rows: &[TranscriptRow]) -> Option<String> {
     rows.iter()
@@ -379,6 +394,29 @@ fn one_line(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_link_with_a_path_names_one_meeting() {
+        for generic in [
+            "",
+            "   ",
+            "https://teams.cloud.microsoft/",
+            "https://teams.cloud.microsoft",
+            "https://teams.cloud.microsoft/?loginHint=x%40y.com#&migrated=1",
+            "https://zoom.us//",
+            "teams.cloud.microsoft/",
+        ] {
+            assert!(!meeting_key_is_specific(generic), "{generic:?}");
+        }
+        for specific in [
+            "https://meet.google.com/abc-defg-hij",
+            "https://meet.google.com/meet/rap-pbre-jbo?authuser=0&pli=1",
+            "https://acme.zoom.us/j/123456789",
+            "https://teams.microsoft.com/dl/launcher/launcher.html?url=%2F_%23%2Fl%2Fmeetup-join",
+        ] {
+            assert!(meeting_key_is_specific(specific), "{specific:?}");
+        }
+    }
 
     fn media(id: i64, start_s: i64, url: &str) -> TranscriptRow {
         TranscriptRow {

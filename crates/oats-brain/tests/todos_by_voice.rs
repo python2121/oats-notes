@@ -50,7 +50,7 @@ fn fake_cli(dir: &Path) -> ClaudeCli {
         r#""intent":"add_todo","text":"Call the landlord","in_minutes":2880"#,
     ));
     let taxes = answer(action(
-        r#""intent":"add_event","title":"Property taxes due","date":"2026-12-12","all_day":true,"details":"""#,
+        r#""intent":"add_event","title":"Property taxes due","date":"2036-12-12","all_day":true,"details":"""#,
     ));
     let body = format!(
         r#"#!/bin/sh
@@ -121,7 +121,7 @@ fn the_two_spoken_examples_become_todos() {
                 sid,
                 spoken + 10_000,
                 spoken + 14_000,
-                "hey computer property taxes are due on 12/12/2026",
+                "hey computer property taxes are due on 12/12/2036",
                 None,
             )
             .unwrap();
@@ -154,7 +154,7 @@ fn the_two_spoken_examples_become_todos() {
     let (seg, _, confirmations) = next_command(&h);
     assert_eq!(seg, taxes.id);
     assert!(
-        confirmations[0].starts_with("Event added: Property taxes due — Sat 12 Dec 2026"),
+        confirmations[0].starts_with("Event added: Property taxes due — Fri 12 Dec 2036"),
         "{confirmations:?}"
     );
     drop(h);
@@ -190,7 +190,7 @@ fn the_two_spoken_examples_become_todos() {
         .unwrap();
     assert_eq!(
         local.format("%Y-%m-%d %H:%M").to_string(),
-        "2026-12-12 09:00"
+        "2036-12-12 09:00"
     );
     // each segment was consumed by its command (never part of an episode)
     assert!(
