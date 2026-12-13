@@ -6,7 +6,7 @@
 use egui::RichText;
 use oats_brain::MoveTarget;
 
-use crate::theme::Tokens;
+use crate::theme::{Tokens, scale};
 
 pub const PLACEHOLDER: &str = "project or topic name, or describe a new one…";
 
@@ -136,7 +136,11 @@ fn field_row(
     ui.horizontal(|ui| {
         ui.add_space(if sidebar { 6.0 } else { 12.0 });
         if let Some(label) = look.label {
-            ui.label(RichText::new(label).color(t.text_secondary).size(11.5));
+            ui.label(
+                RichText::new(label)
+                    .color(t.text_secondary)
+                    .size(scale::LABEL),
+            );
         }
         let width = if sidebar {
             (ui.available_width() - if sent { 30.0 } else { 6.0 }).max(60.0)
@@ -150,12 +154,17 @@ fn field_row(
             egui::TextEdit::singleline(text)
                 .desired_width(width)
                 .hint_text(look.hint)
-                .font(t.font(12.5)),
+                // ROW_RADIUS corners come from the theme's widget visuals
+                .font(t.font(scale::BODY)),
         );
         if sent {
             ui.add(egui::Spinner::new().size(12.0));
             if !sidebar {
-                ui.label(RichText::new(look.busy).color(t.text_tertiary).size(11.5));
+                ui.label(
+                    RichText::new(look.busy)
+                        .color(t.text_tertiary)
+                        .size(scale::LABEL),
+                );
             }
         } else {
             if *focus {

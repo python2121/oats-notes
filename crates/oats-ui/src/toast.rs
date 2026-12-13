@@ -15,10 +15,10 @@
 //! (`Store::next_due_at`), and one per confirmation deadline.
 
 use chrono::Local;
-use egui::{Align2, Color32, Order, RichText, Sense, Stroke, pos2, vec2};
+use egui::{Color32, Order, RichText, Sense, Stroke, pos2, vec2};
 use oats_core::Todo;
 
-use crate::theme::Tokens;
+use crate::theme::{CARD_RADIUS, ROW_RADIUS, Tokens, scale};
 use crate::todos::{SNOOZES, absolute};
 
 /// How long a confirmation stays up.
@@ -158,39 +158,54 @@ pub fn toasts(
     let shadow = ctx.global_style().visuals.popup_shadow;
     let mut dismissed = Vec::new();
     let width = card_width(content.width());
-    let right = ctx.content_rect().right() - content.right().min(ctx.content_rect().right());
-    egui::Area::new(egui::Id::new("oats-toasts"))
-        .order(Order::Foreground)
-        .anchor(
-            Align2::RIGHT_TOP,
-            vec2(-INSET - right, content.top().max(0.0) + INSET),
-        )
-        .constrain(true)
-        .interactable(true)
-        .show(ctx, |ui| {
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing.y = 8.0;
-            for c in &mut state.confirmations {
-                let hovered =
-                    confirmation_card(ui, &t, shadow, width, c, &mut dismissed, &mut actions);
-                if hovered {
-                    // hovering holds it open; re-checked when the pointer leaves
-                    c.expires = c.expires.max(now + 1.5);
-                }
-            }
-            let order = reminder_order(due);
-            for todo in order.iter().take(MAX_REMINDERS) {
-                reminder_card(ui, &t, shadow, width, todo, &mut actions);
-            }
-            if order.len() > MAX_REMINDERS {
-                let more = order.len() - MAX_REMINDERS;
+    let screen = ctx.content_rect();
+    let right = screen.right() - content.right().min(screen.right());
+    // Every card is its own Area (so each scales in on its own layer, `pop_in`), stacked
+    // top-down at the column's right edge by the heights laid out this frame.
+    let left = screen.right() - INSET - right - width;
+    let mut y = content.top().max(0.0) + INSET;
+    const GAP: f32 = 8.0;
+    for c in &mut state.confirmations {
+        let mut hovered = false;
+        let rect = card_area(
+            ctx,
+            egui::Id::new(("oats-toast-c", c.id)),
+            pos2(left, y),
+            |ui| {
+                hovered = confirmation_card(ui, &t, shadow, width, c, &mut dismissed, &mut actions);
+            },
+        );
+        if hovered {
+            // hovering holds it open; re-checked when the pointer leaves
+            c.expires = c.expires.max(now + 1.5);
+        }
+        y = rect.bottom() + GAP;
+    }
+    let order = reminder_order(due);
+    for todo in order.iter().take(MAX_REMINDERS) {
+        let rect = card_area(
+            ctx,
+            egui::Id::new(("oats-toast-r", todo.id)),
+            pos2(left, y),
+            |ui| reminder_card(ui, &t, shadow, width, todo, &mut actions),
+        );
+        y = rect.bottom() + GAP;
+    }
+    if order.len() > MAX_REMINDERS {
+        let more = order.len() - MAX_REMINDERS;
+        egui::Area::new(egui::Id::new("oats-toast-more"))
+            .order(Order::Foreground)
+            .fixed_pos(pos2(left, y))
+            .constrain(true)
+            .show(ctx, |ui| {
+                ui.set_width(width);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     let resp = ui
                         .add(
                             egui::Label::new(
                                 RichText::new(format!("and {more} more due"))
                                     .color(t.text_secondary)
-                                    .size(11.5),
+                                    .size(scale::LABEL),
                             )
                             .sense(Sense::click()),
                         )
@@ -199,17 +214,46 @@ pub fn toasts(
                         actions.push(ToastAction::ShowTodos);
                     }
                 });
-            }
-        });
+            });
+    }
     state.confirmations.retain(|c| !dismissed.contains(&c.id));
     actions
+}
+
+/// One card in its own foreground Area at `pos` (its top left), scaled in by
+/// [`crate::widgets::pop_in`] on first sight (keyed on `id`, the card's own stable id).
+/// Returns the card's rect this frame.
+fn card_area(
+    ctx: &egui::Context,
+    id: egui::Id,
+    pos: egui::Pos2,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::Rect {
+    let layer = egui::LayerId::new(Order::Foreground, id);
+    // the scale's centre: last frame's rect, else a guess (the card is not laid out yet)
+    let guess = ctx
+        .memory(|m| m.area_rect(id))
+        .map(|r| egui::Rect::from_min_size(pos, r.size()))
+        .unwrap_or_else(|| egui::Rect::from_min_size(pos, vec2(WIDTH, 60.0)));
+    egui::Area::new(id)
+        .order(Order::Foreground)
+        .fixed_pos(pos)
+        .constrain(true)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let opacity = crate::widgets::pop_in(ctx, layer, id, guess);
+            ui.set_opacity(opacity);
+            add(ui);
+        })
+        .response
+        .rect
 }
 
 fn card_frame(t: &Tokens, shadow: egui::epaint::Shadow, light: bool) -> egui::Frame {
     egui::Frame::new()
         .fill(t.chrome)
         .stroke(Stroke::new(1.0, t.button_border))
-        .corner_radius(10)
+        .corner_radius(CARD_RADIUS)
         .shadow(if light {
             egui::epaint::Shadow {
                 blur: shadow.blur / 2,
@@ -283,7 +327,7 @@ fn confirmation_card(
     let resp = card_frame(t, shadow, true).show(ui, |ui| {
         ui.set_width(width - 24.0);
         ui.horizontal_top(|ui| {
-            let font = egui::FontId::proportional(12.5);
+            let font = egui::FontId::proportional(scale::BODY);
             // The icon is centred on the first line's capitals (the × too), so a one-line
             // message is centred and a wrapped one keeps both on its first line.
             let top = ui.cursor().top();
@@ -296,7 +340,8 @@ fn confirmation_card(
             if c.error {
                 crate::widgets::paint_glyph_centered(ui, r.center(), "!", &font, t.danger);
             } else {
-                check_glyph(ui, r, t.accent);
+                // the highlight: "the brain did something"
+                check_glyph(ui, r, t.highlight);
             }
             let w = ui.available_width() - CLOSE_W - ui.spacing().item_spacing.x;
             ui.allocate_ui_with_layout(
@@ -321,11 +366,14 @@ fn confirmation_card(
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // styled like a reminder's Done
-                    let b =
-                        egui::Button::new(RichText::new(label).size(12.0).color(Color32::WHITE))
-                            .fill(t.accent)
-                            .corner_radius(5)
-                            .min_size(vec2(54.0, 20.0));
+                    let b = egui::Button::new(
+                        RichText::new(label)
+                            .size(scale::LABEL + 1.0)
+                            .color(Color32::WHITE),
+                    )
+                    .fill(t.accent)
+                    .corner_radius(ROW_RADIUS)
+                    .min_size(vec2(54.0, 20.0));
                     if ui.add(b).clicked() {
                         actions.push(action.clone());
                         dismissed.push(c.id);
@@ -346,7 +394,7 @@ fn reminder_card(
     actions: &mut Vec<ToastAction>,
 ) {
     let now = Local::now();
-    let title = crate::theme::font_medium(ui.ctx(), 13.5);
+    let title = crate::theme::font_medium(ui.ctx(), scale::BODY);
     card_frame(t, shadow, false).show(ui, |ui| {
         ui.set_width(width - 24.0);
         ui.horizontal_top(|ui| {
@@ -363,7 +411,11 @@ fn reminder_card(
                     Some(d) => format!("Due {}", absolute(d, &now)),
                     None => "Snoozed reminder".to_owned(),
                 };
-                ui.label(RichText::new(when).color(t.text_secondary).size(11.5));
+                ui.label(
+                    RichText::new(when)
+                        .color(t.text_secondary)
+                        .size(scale::LABEL),
+                );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 if close_button(ui, t, "Done — mark complete", &title, todo.id) {
@@ -374,12 +426,16 @@ fn reminder_card(
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(RichText::new("Snooze").color(t.text_tertiary).size(11.5));
+            ui.label(
+                RichText::new("Snooze")
+                    .color(t.text_tertiary)
+                    .size(scale::LABEL),
+            );
             for (label, short, len) in SNOOZES {
-                let b = egui::Button::new(RichText::new(short).size(11.5).color(t.text))
+                let b = egui::Button::new(RichText::new(short).size(scale::LABEL).color(t.text))
                     .fill(t.button)
                     .stroke(Stroke::new(1.0, t.button_border))
-                    .corner_radius(5)
+                    .corner_radius(ROW_RADIUS)
                     .min_size(vec2(30.0, 20.0));
                 if ui
                     .add(b)
@@ -393,11 +449,14 @@ fn reminder_card(
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let done =
-                    egui::Button::new(RichText::new("Done").size(12.0).color(Color32::WHITE))
-                        .fill(t.accent)
-                        .corner_radius(5)
-                        .min_size(vec2(54.0, 20.0));
+                let done = egui::Button::new(
+                    RichText::new("Done")
+                        .size(scale::LABEL + 1.0)
+                        .color(Color32::WHITE),
+                )
+                .fill(t.accent)
+                .corner_radius(ROW_RADIUS)
+                .min_size(vec2(54.0, 20.0));
                 if ui
                     .add(done)
                     .on_hover_text("Mark complete (moves to the end of the todo list)")

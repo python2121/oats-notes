@@ -61,6 +61,8 @@ pub struct SelftestOptions {
     pub media: bool,
     /// Window size in points (default [`SIZE`]); `--size WxH` renders a narrow window.
     pub size: Option<[f32; 2]>,
+    /// Render with the light token set (Preferences ▸ Appearance ▸ Light).
+    pub light: bool,
 }
 
 /// Apps seen playing sound, a couple of classes set, the policy at Log only.
@@ -329,6 +331,12 @@ pub fn harness(
         }
         harness.step();
         std::thread::sleep(Duration::from_millis(10));
+    }
+    if options.light {
+        harness
+            .state_mut()
+            .selftest_set_appearance(crate::theme::Appearance::Light);
+        harness.step();
     }
     if options.no_sidebar {
         harness.state_mut().run(Command::ToggleSidebar);

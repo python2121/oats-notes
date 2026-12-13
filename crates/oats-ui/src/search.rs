@@ -13,7 +13,7 @@ use oats_core::{Event, MediaPlay, Node, SearchResults, TranscriptRow};
 
 use crate::notes::{NotesAction, NotesState, chip_max, episode_card, node_path};
 use crate::sidebar::{HeaderIcon, header_icon};
-use crate::theme::Tokens;
+use crate::theme::{ROW_RADIUS, Tokens, scale};
 use crate::transcript::{clock, day_heading, day_of};
 
 /// Hits per section.
@@ -159,7 +159,7 @@ pub fn search_bar(ui: &mut egui::Ui, state: &mut SearchState) -> (bool, bool) {
     let count = state.count_label();
     let count_w = ui
         .painter()
-        .layout_no_wrap(count.clone(), t.font(11.5), t.text_secondary)
+        .layout_no_wrap(count.clone(), t.font(scale::LABEL), t.text_secondary)
         .size()
         .x;
     let id = Id::new(FIELD_ID);
@@ -204,8 +204,12 @@ pub fn search_bar(ui: &mut egui::Ui, state: &mut SearchState) -> (bool, bool) {
                 changed = resp.changed();
                 ui.add_space(8.0);
                 ui.add(
-                    egui::Label::new(RichText::new(count).size(11.5).color(t.text_secondary))
-                        .truncate(),
+                    egui::Label::new(
+                        RichText::new(count)
+                            .size(scale::LABEL)
+                            .color(t.text_secondary),
+                    )
+                    .truncate(),
                 );
             });
         });
@@ -219,12 +223,12 @@ fn heading(ui: &mut egui::Ui, t: &Tokens, text: &str, count: usize) {
         ui.add_space(14.0);
         ui.label(
             RichText::new(text)
-                .font(crate::theme::font_medium(ui.ctx(), 14.0))
+                .font(crate::theme::font_medium(ui.ctx(), scale::HEADING))
                 .color(t.text),
         );
         ui.label(
             RichText::new(count.to_string())
-                .font(t.mono(10.5))
+                .font(t.mono(scale::SMALL))
                 .color(t.text_tertiary),
         );
     });
@@ -239,7 +243,7 @@ fn day_label(ui: &mut egui::Ui, t: &Tokens, ms: i64, this_year: i32) {
         ui.add_space(14.0);
         ui.label(
             RichText::new(text)
-                .font(crate::theme::font_medium(ui.ctx(), 12.5))
+                .font(crate::theme::font_medium(ui.ctx(), scale::LABEL))
                 .color(t.text_secondary),
         );
     });
@@ -264,7 +268,7 @@ fn clickable_row(
     if resp.hovered() {
         ui.painter().set(
             fill,
-            egui::Shape::rect_filled(rect, 4.0, t.hover.gamma_multiply(0.6)),
+            egui::Shape::rect_filled(rect, ROW_RADIUS, t.hover.gamma_multiply(0.6)),
         );
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -308,7 +312,7 @@ fn transcript_hit(ui: &mut egui::Ui, t: &Tokens, row: &TranscriptRow, hl: &str) 
             pos2(time_rect.left() + 4.0, time_rect.top() + 3.0),
             Align2::LEFT_TOP,
             crate::timefmt::clock_col(row.started_at, &Local),
-            t.mono(10.5),
+            t.mono(scale::SMALL),
             t.text_tertiary,
         );
         if let Some(tag) = tag {
@@ -318,7 +322,7 @@ fn transcript_hit(ui: &mut egui::Ui, t: &Tokens, row: &TranscriptRow, hl: &str) 
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 44.0).max(60.0));
             ui.add_space(1.0);
-            marked_label(ui, t, &row.text, hl, 13.0, t.text);
+            marked_label(ui, t, &row.text, hl, scale::BODY, t.text);
         });
     })
     .clicked()
@@ -344,15 +348,15 @@ fn event_hit(
         };
         ui.label(
             RichText::new(when)
-                .font(t.mono(10.5))
+                .font(t.mono(scale::SMALL))
                 .color(t.text_tertiary),
         );
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 14.0).max(60.0));
-            marked_label(ui, t, &e.title, hl, 13.0, t.text);
+            marked_label(ui, t, &e.title, hl, scale::BODY, t.text);
             if !e.details.is_empty() {
-                marked_label(ui, t, &e.details, hl, 11.5, t.text_secondary);
+                marked_label(ui, t, &e.details, hl, scale::LABEL, t.text_secondary);
             }
             // under the text (after it, it ran off a narrow row)
             if let Some(n) = e.node_id {
@@ -368,7 +372,7 @@ fn event_hit(
 fn tag_chip(ui: &mut egui::Ui, t: &Tokens, name: &str, count: i64, hl: &str) -> egui::Response {
     let mut job = LayoutJob::default();
     let base = TextFormat {
-        font_id: t.font(12.0),
+        font_id: t.font(scale::LABEL),
         color: t.text,
         ..Default::default()
     };
@@ -398,7 +402,7 @@ fn tag_chip(ui: &mut egui::Ui, t: &Tokens, name: &str, count: i64, hl: &str) -> 
         &format!(" · {count}"),
         0.0,
         TextFormat {
-            font_id: t.font(11.0),
+            font_id: t.font(scale::SMALL),
             color: t.text_tertiary,
             ..Default::default()
         },
@@ -438,19 +442,26 @@ fn media_hit(ui: &mut egui::Ui, t: &Tokens, p: &MediaPlay, hl: &str) -> bool {
             pos2(time_rect.left() + 4.0, time_rect.top() + 3.0),
             Align2::LEFT_TOP,
             crate::timefmt::clock_col(p.started_at, &Local),
-            t.mono(10.5),
+            t.mono(scale::SMALL),
             t.text_tertiary,
         );
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 44.0).max(60.0));
             ui.add_space(1.0);
-            marked_label(ui, t, &crate::media::entry_title(p), hl, 13.0, t.text);
+            marked_label(
+                ui,
+                t,
+                &crate::media::entry_title(p),
+                hl,
+                scale::BODY,
+                t.text,
+            );
             let mut line = crate::media::source_line(p);
             if let Some(url) = &p.url {
                 line.push_str(" · ");
                 line.push_str(url);
             }
-            marked_label(ui, t, &line, hl, 11.0, t.text_tertiary);
+            marked_label(ui, t, &line, hl, scale::LABEL, t.text_tertiary);
         });
     })
     .clicked()
@@ -472,19 +483,25 @@ pub fn search_results(
         && r.tags.is_empty()
         && r.media.is_empty()
     {
-        let text = if state.query.trim().is_empty() {
-            "Type to search the transcript, the notes and the calendar."
+        if state.query.trim().is_empty() {
+            crate::widgets::inset_wrapped(ui, 14.0, 14.0, |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Type to search the transcript, the notes and the calendar.")
+                            .size(scale::BODY)
+                            .color(t.text_tertiary),
+                    )
+                    .wrap(),
+                );
+            });
         } else {
-            "No matches."
-        };
-        let rect = ui.available_rect_before_wrap();
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            text,
-            t.font(12.5),
-            t.text_tertiary,
-        );
+            let q = if state.queried.trim().is_empty() {
+                state.query.trim()
+            } else {
+                state.queried.trim()
+            };
+            crate::oat::empty_state(ui, &t, &format!("No matches for “{q}”"), None);
+        }
         return actions;
     }
     let hl = state.queried.as_str();

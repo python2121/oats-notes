@@ -102,31 +102,43 @@ pub fn check_box(
     let cs = child
         .style()
         .checkbox_style(&egui::widget_style::Classes::default(), resp.widget_state());
-    // egui's atom layout centres the icon in the square (a left-to-right layout's main
-    // alignment is Center), so the box sits in the middle of `rect`, not at its left
+    let t = crate::theme::Tokens::get(&ctx);
+    // a round box: a ring at rest that fills with the accent when checked, the tick in the
+    // canvas colour on it (egui's own square checkbox is replaced on purpose)
     let big = Rect::from_center_size(rect.center(), egui::Vec2::splat(cs.checkbox_size));
-    let small = Rect::from_center_size(big.center(), egui::Vec2::splat(cs.check_size));
-    child.painter().add(egui::epaint::RectShape::new(
-        big.expand(cs.checkbox_frame.inner_margin.left.into()),
-        cs.checkbox_frame.corner_radius,
-        cs.checkbox_frame.fill,
-        cs.checkbox_frame.stroke,
-        egui::StrokeKind::Inside,
-    ));
+    let small = Rect::from_center_size(big.center(), egui::Vec2::splat(cs.check_size * 0.9));
     let (scale, alpha) = if *checked {
         (egui::emath::easing::back_out(p), 1.0)
     } else {
         (1.0, p)
     };
+    let radius = big.width() / 2.0;
+    let ring = if resp.hovered() {
+        t.text_secondary
+    } else {
+        t.text_tertiary.gamma_multiply(0.8)
+    };
+    let ring = if enabled { ring } else { t.text_disabled };
+    child
+        .painter()
+        .circle_stroke(big.center(), radius - 0.75, egui::Stroke::new(1.5, ring));
+    if alpha > 0.0 {
+        let fill = (if enabled { t.accent } else { t.text_disabled }).gamma_multiply(alpha);
+        child.painter().circle_filled(big.center(), radius, fill);
+    }
     if scale > 0.0 && alpha > 0.0 {
-        let mut stroke = cs.check_stroke;
+        let ink = if t.dark { t.canvas } else { Color32::WHITE };
+        let mut stroke = egui::Stroke::new(1.8, ink);
         stroke.color = stroke.color.gamma_multiply(alpha);
         let small = Rect::from_center_size(small.center(), small.size() * scale);
         child.painter().add(egui::Shape::line(
             vec![
-                pos2(small.left(), small.center().y),
-                pos2(small.center().x, small.bottom()),
-                pos2(small.right(), small.top()),
+                pos2(small.left(), small.center().y + small.height() * 0.05),
+                pos2(
+                    small.center().x - small.width() * 0.1,
+                    small.bottom() - small.height() * 0.1,
+                ),
+                pos2(small.right(), small.top() + small.height() * 0.1),
             ],
             stroke,
         ));
@@ -138,6 +150,88 @@ pub fn check_box(
 pub const TICK_POP: f32 = 0.15;
 /// The tick's fade when a box is unchecked (seconds, linear).
 pub const TICK_FADE: f32 = 0.1;
+
+/// [`pop_in`]'s time (seconds, `cubic_out`).
+pub const POP_IN: f32 = 0.18;
+
+/// Scale a pop-up's layer in from 0.96 around `rect`'s centre over [`POP_IN`] after it is
+/// first laid out (`id` keys the start time, forgotten when the pop-up is not drawn for a
+/// frame), and fade the layer's content through the returned opacity (`1.0` once settled;
+/// pass it to `ui.set_opacity`). Nothing moves with [`motion`] off, and nothing repaints
+/// once the pop-up has settled.
+pub fn pop_in(ctx: &egui::Context, layer: egui::LayerId, id: egui::Id, rect: Rect) -> f32 {
+    if !motion(ctx) {
+        return 1.0;
+    }
+    let now = ctx.input(|i| i.time);
+    let frame = ctx.cumulative_frame_nr();
+    let key = id.with("pop-in");
+    let (start, _seen) = ctx
+        .data(|d| d.get_temp::<(f64, u64)>(key))
+        .filter(|(_, seen)| seen + 1 >= frame)
+        .unwrap_or((now, frame));
+    ctx.data_mut(|d| d.insert_temp(key, (start, frame)));
+    let t = ((now - start) / f64::from(POP_IN)).clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        let e = egui::emath::easing::cubic_out(t);
+        let s = 0.96 + 0.04 * e;
+        let c = rect.center().to_vec2();
+        ctx.set_transform_layer(
+            layer,
+            egui::emath::TSTransform::from_translation(c)
+                * egui::emath::TSTransform::from_scaling(s)
+                * egui::emath::TSTransform::from_translation(-c),
+        );
+        ctx.request_repaint();
+        (0.3 + 0.7 * e).min(1.0)
+    } else {
+        1.0
+    }
+}
+
+/// [`tick_up`]'s time (seconds, `cubic_out`).
+pub const TICK_UP: f32 = 0.3;
+
+/// A count that rolls to its new value: the number to DISPLAY for `target` this frame. The
+/// first sight of `id` shows `target` at once; a later change rolls from the number shown
+/// over [`TICK_UP`] (a change mid-roll continues from where the roll was). Repaints only
+/// while rolling.
+pub fn tick_up(ctx: &egui::Context, id: egui::Id, target: i64) -> i64 {
+    #[derive(Clone, Copy)]
+    struct Roll {
+        from: f64,
+        target: i64,
+        start: f64,
+    }
+    let key = id.with("tick-up");
+    if !motion(ctx) {
+        return target;
+    }
+    let now = ctx.input(|i| i.time);
+    let mut roll = ctx.data(|d| d.get_temp::<Roll>(key)).unwrap_or(Roll {
+        from: target as f64,
+        target,
+        start: now - f64::from(TICK_UP),
+    });
+    let shown_of = |r: &Roll| {
+        let t = ((now - r.start) / f64::from(TICK_UP)).clamp(0.0, 1.0) as f32;
+        let e = f64::from(egui::emath::easing::cubic_out(t));
+        r.from + (r.target as f64 - r.from) * e
+    };
+    if roll.target != target {
+        roll = Roll {
+            from: shown_of(&roll),
+            target,
+            start: now,
+        };
+    }
+    let shown = shown_of(&roll);
+    ctx.data_mut(|d| d.insert_temp(key, roll));
+    if now - roll.start < f64::from(TICK_UP) {
+        ctx.request_repaint();
+    }
+    shown.round() as i64
+}
 
 /// Whether anything moves: egui's `animation_time` of 0 (tests, a reduced-motion setup) turns
 /// every animation here into an instant change.
@@ -322,6 +416,223 @@ pub fn button_width(ui: &Ui, text: &str, size: f32) -> f32 {
         .size()
         .x
         + 2.0 * ui.spacing().button_padding.x
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arrivals: things that appeared since the last frame, and how they come in.
+
+/// Which of `ids` are new to the list `list` since its last frame: an id not laid out by
+/// this list the frame before, while the list WAS laid out then (a list's first frame — a
+/// view just opened, a page just loaded — reports nothing). The set laid out this frame is
+/// remembered for the next.
+pub fn newly_seen(ctx: &egui::Context, list: egui::Id, ids: &[i64]) -> Vec<i64> {
+    let key = list.with("seen-ids");
+    let frame = ctx.cumulative_frame_nr();
+    let prev = ctx.data(|d| d.get_temp::<(u64, std::sync::Arc<Vec<i64>>)>(key));
+    let now = std::sync::Arc::new(ids.to_vec());
+    ctx.data_mut(|d| d.insert_temp(key, (frame, now)));
+    match prev {
+        Some((seen_frame, seen)) if seen_frame + 1 >= frame && !seen.is_empty() => ids
+            .iter()
+            .copied()
+            .filter(|id| !seen.contains(id))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// How long a newly born row glows (seconds).
+pub const BORN_GLOW: f32 = 1.0;
+
+/// The registry every note list shares (a note born in one list glows in all of them).
+pub fn born_key() -> egui::Id {
+    egui::Id::new("born-notes")
+}
+
+/// Start a born glow for `item` under `key` now (a note the brain just filed).
+pub fn born(ctx: &egui::Context, key: egui::Id, item: i64) {
+    if !motion(ctx) {
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(key.with(("born", item)), now));
+}
+
+/// The glow left for `item` under `key`: `Some(1 → 0)` while it fades over [`BORN_GLOW`]
+/// (repainting meanwhile), `None` at rest.
+pub fn born_glow(ctx: &egui::Context, key: egui::Id, item: i64) -> Option<f32> {
+    let id = key.with(("born", item));
+    let start = ctx.data(|d| d.get_temp::<f64>(id))?;
+    let now = ctx.input(|i| i.time);
+    let left = 1.0 - ((now - start) / f64::from(BORN_GLOW)) as f32;
+    if left <= 0.0 {
+        ctx.data_mut(|d| d.remove::<f64>(id));
+        return None;
+    }
+    ctx.request_repaint();
+    Some(egui::emath::easing::cubic_out(left.clamp(0.0, 1.0)))
+}
+
+/// Seed `reveal`'s slot `id` closed, as if it had been laid out closed the frame before, so
+/// the next `reveal(.., open = true)` slides it open from nothing (a row that has just been
+/// born). `height` is the content's height for the first frame of the slide.
+pub fn reveal_from_closed(ctx: &egui::Context, id: egui::Id, height: f32) {
+    if !motion(ctx) {
+        return;
+    }
+    let frame = ctx.cumulative_frame_nr();
+    ctx.animate_bool_with_time(id, false, 0.0);
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            id.with("reveal-memo"),
+            RevealMemo {
+                height: Some(height),
+                frame: frame.saturating_sub(1),
+            },
+        );
+    });
+}
+
+/// How long an arriving row slides in (seconds).
+pub const SLIDE_IN: f32 = 0.2;
+
+/// Lay out `add` as an arriving row: for [`SLIDE_IN`] after `start` (egui time) its shapes
+/// are faded in and slid up from 4 pt below their place (`cubic_out`). `start` `None` draws it
+/// plainly. The row's layout is never moved — only its paint — so nothing below it shifts.
+pub fn slide_in<R>(ui: &mut Ui, start: Option<f64>, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let Some(start) = start.filter(|_| motion(ui.ctx())) else {
+        return add(ui);
+    };
+    let now = ui.input(|i| i.time);
+    let t = ((now - start) / f64::from(SLIDE_IN)).clamp(0.0, 1.0) as f32;
+    if t >= 1.0 {
+        return add(ui);
+    }
+    let e = egui::emath::easing::cubic_out(t);
+    let layer = ui.layer_id();
+    let from = ui.painter().add(egui::Shape::Noop);
+    let r = ui
+        .scope(|ui| {
+            ui.set_opacity(e);
+            add(ui)
+        })
+        .inner;
+    let to = ui.painter().add(egui::Shape::Noop);
+    ui.ctx().graphics_mut(|g| {
+        g.entry(layer).transform_range(
+            from,
+            to,
+            egui::emath::TSTransform::from_translation(vec2(0.0, 4.0 * (1.0 - e))),
+        );
+    });
+    ui.ctx().request_repaint();
+    r
+}
+
+/// Stamp when each of `ids` arrived (egui time), for [`slide_in`]: a new entry for an id
+/// not stamped yet. Stamps older than [`SLIDE_IN`] are dropped.
+pub fn arrivals(ctx: &egui::Context, key: egui::Id, ids: &[i64]) {
+    if !motion(ctx) {
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| {
+        let map = d.get_temp_mut_or_default::<std::collections::HashMap<i64, f64>>(key);
+        map.retain(|_, start| now - *start < f64::from(SLIDE_IN) + 0.05);
+        for id in ids {
+            map.entry(*id).or_insert(now);
+        }
+    });
+}
+
+/// When `id` arrived, if it is still sliding in (see [`arrivals`]).
+pub fn arrived_at(ctx: &egui::Context, key: egui::Id, id: i64) -> Option<f64> {
+    ctx.data(|d| {
+        d.get_temp::<std::collections::HashMap<i64, f64>>(key)
+            .and_then(|m| m.get(&id).copied())
+    })
+}
+
+/// A disclosure triangle at `center` pointing right when closed and down when open, turning
+/// through 90° over [`DISCLOSURE_TURN`] when `open` changes (nothing turns on first sight).
+pub const DISCLOSURE_TURN: f32 = 0.15;
+
+pub fn disclosure(ui: &Ui, id: egui::Id, center: egui::Pos2, open: bool, color: Color32) {
+    let t = if motion(ui.ctx()) {
+        ui.ctx().animate_bool_with_time_and_easing(
+            id.with("disclosure"),
+            open,
+            DISCLOSURE_TURN,
+            egui::emath::easing::cubic_out,
+        )
+    } else if open {
+        1.0
+    } else {
+        0.0
+    };
+    let angle = t * std::f32::consts::FRAC_PI_2;
+    let (s, c) = angle.sin_cos();
+    // the closed triangle (pointing right), rotated about its centroid
+    let base = [vec2(-2.0, -3.5), vec2(-2.0, 3.5), vec2(2.5, 0.0)];
+    let centroid = (base[0] + base[1] + base[2]) / 3.0;
+    let pts: Vec<egui::Pos2> = base
+        .iter()
+        .map(|v| {
+            let v = *v - centroid;
+            center + vec2(v.x * c - v.y * s, v.x * s + v.y * c) + centroid
+        })
+        .collect();
+    ui.painter()
+        .add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
+}
+
+/// How long a completion burst lives (seconds).
+pub const CONFETTI: f32 = 0.4;
+
+/// Six honey particles bursting from `at` over [`CONFETTI`] — for ticking the LAST open item
+/// of a list. [`paint_confetti`] draws them; a burst nobody paints simply expires.
+pub fn burst(ctx: &egui::Context, at: egui::Pos2) {
+    if !motion(ctx) {
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| {
+        let bursts = d.get_temp_mut_or_default::<Vec<(egui::Pos2, f64)>>(egui::Id::new("confetti"));
+        bursts.push((at, now));
+    });
+    ctx.request_repaint();
+}
+
+/// Draw the live bursts over everything (a foreground layer). Call once per frame from any
+/// view; costs nothing when there are none.
+pub fn paint_confetti(ctx: &egui::Context, color: Color32) {
+    let key = egui::Id::new("confetti");
+    let Some(bursts) = ctx.data(|d| d.get_temp::<Vec<(egui::Pos2, f64)>>(key)) else {
+        return;
+    };
+    if bursts.is_empty() {
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, key));
+    let mut live = Vec::new();
+    for (at, start) in bursts {
+        let t = ((now - start) / f64::from(CONFETTI)) as f32;
+        if t >= 1.0 {
+            continue;
+        }
+        live.push((at, start));
+        let e = egui::emath::easing::cubic_out(t);
+        for i in 0..6 {
+            let a = i as f32 / 6.0 * std::f32::consts::TAU - 0.4;
+            let dist = 6.0 + 16.0 * e;
+            let p = at + vec2(a.cos() * dist, a.sin() * dist + 10.0 * t * t);
+            let r = 2.6 * (1.0 - t * 0.6);
+            painter.circle_filled(p, r, color.gamma_multiply(1.0 - t));
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(key, live));
+    ctx.request_repaint();
 }
 
 #[cfg(test)]

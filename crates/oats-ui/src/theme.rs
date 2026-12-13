@@ -6,6 +6,26 @@
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Visuals};
 
+/// The type scale: five sizes, nothing in between. Page titles and day headings in the
+/// medium face ([`font_medium`]), the rest regular.
+pub mod scale {
+    /// A page's title ("Work › Export rewrite", "December 2026", "Todos").
+    pub const TITLE: f32 = 20.0;
+    /// A heading inside a page: day headings, "Completed (2)", a note card's title.
+    pub const HEADING: f32 = 14.0;
+    /// Body text: transcript lines, summaries, items, rows.
+    pub const BODY: f32 = 13.0;
+    /// Section labels ("Next steps", "Decisions"), chips, meta lines, the status strip.
+    pub const LABEL: f32 = 11.0;
+    /// The smallest: dates in rows, tags, counts.
+    pub const SMALL: f32 = 10.5;
+}
+
+/// Corner radius of a note card and of every pop-up card.
+pub const CARD_RADIUS: f32 = 12.0;
+/// Corner radius of rows (sidebar, note rows, calendar tiles) and buttons.
+pub const ROW_RADIUS: f32 = 7.0;
+
 /// Colour and metric tokens. Fetched per frame with [`Tokens::get`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
@@ -28,6 +48,9 @@ pub struct Tokens {
     pub knob: Color32,
     pub knob_border: Color32,
     pub accent: Color32,
+    /// The warm "oat" colour: what is new or alive — today's notes, the most recent note, the
+    /// brain at work. Never a control colour (that is `accent`).
+    pub highlight: Color32,
     pub danger: Color32,
     /// Default width of the left sidebar (Views + Categories).
     pub sidebar_w: f32,
@@ -52,24 +75,28 @@ impl Tokens {
     pub fn dark() -> Self {
         let rgb = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
         Tokens {
-            chrome: rgb(0x2a2a2a),
-            canvas: rgb(0x1f1f1f),
-            divider: rgb(0x1a1a1a),
-            inset: rgb(0x222222),
-            field: rgb(0x1e1e1e),
-            button: rgb(0x343434),
-            button_border: rgb(0x474747),
-            hover: rgb(0x3d3d3d),
-            pressed: rgb(0x454545),
-            text: rgb(0xe4e4e4),
-            text_secondary: rgb(0xa8a8a8),
-            text_tertiary: rgb(0x7a7a7a),
-            text_disabled: rgb(0x585858),
-            track: rgb(0x4a4a4a),
-            knob: rgb(0xd8d8d8),
-            knob_border: rgb(0x202020),
-            accent: rgb(0x5b9bd5),
-            danger: rgb(0xd9534f),
+            // a warm-neutral ladder, three steps apart: the content canvas is the floor, the
+            // sidebar and bars one step up, cards and fields another — depth by fill, not by
+            // borders (which are now a hair above their surface)
+            chrome: rgb(0x252320),
+            canvas: rgb(0x1b1a18),
+            divider: rgb(0x151412),
+            inset: rgb(0x2d2b27),
+            field: rgb(0x1f1e1b),
+            button: rgb(0x34322d),
+            button_border: rgb(0x3b3934),
+            hover: rgb(0x3a3833),
+            pressed: rgb(0x44413b),
+            text: rgb(0xefebe4),
+            text_secondary: rgb(0xaca69c),
+            text_tertiary: rgb(0x7f7a71),
+            text_disabled: rgb(0x5b5750),
+            track: rgb(0x4a4741),
+            knob: rgb(0xe6e1d8),
+            knob_border: rgb(0x1b1a18),
+            accent: rgb(0x8db4f0),
+            highlight: rgb(0xe6b450),
+            danger: rgb(0xe0665f),
             sidebar_w: 220.0,
             control_bar_h: 34.0,
             status_h: 18.0,
@@ -83,24 +110,25 @@ impl Tokens {
     pub fn light() -> Self {
         let rgb = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
         Tokens {
-            chrome: rgb(0xececec),
-            canvas: rgb(0xd0d0d0),
-            divider: rgb(0xc8c8c8),
-            inset: rgb(0xe2e2e2),
-            field: rgb(0xf7f7f7),
-            button: rgb(0xf4f4f4),
-            button_border: rgb(0xb8b8b8),
-            hover: rgb(0xdedede),
-            pressed: rgb(0xd0d0d0),
-            text: rgb(0x1c1c1c),
-            text_secondary: rgb(0x555555),
-            text_tertiary: rgb(0x8a8a8a),
-            text_disabled: rgb(0xb0b0b0),
-            track: rgb(0xb4b4b4),
+            chrome: rgb(0xf3f0ea),
+            canvas: rgb(0xfbf9f5),
+            divider: rgb(0xe4e0d8),
+            inset: rgb(0xffffff),
+            field: rgb(0xffffff),
+            button: rgb(0xece8e1),
+            button_border: rgb(0xe0dbd2),
+            hover: rgb(0xe6e2da),
+            pressed: rgb(0xdad5cc),
+            text: rgb(0x272420),
+            text_secondary: rgb(0x625d55),
+            text_tertiary: rgb(0x938d83),
+            text_disabled: rgb(0xbfb9af),
+            track: rgb(0xcfc9bf),
             knob: rgb(0xffffff),
-            knob_border: rgb(0x808080),
-            accent: rgb(0x2f74c0),
-            danger: rgb(0xc0392b),
+            knob_border: rgb(0x9a948a),
+            accent: rgb(0x3b74d4),
+            highlight: rgb(0xb8831a),
+            danger: rgb(0xc9423a),
             dark: false,
             ..Self::dark()
         }
@@ -120,7 +148,7 @@ impl Tokens {
     /// A voice's stable colour (transcript speaker tags): the voice id hashed into six muted
     /// hues in the accent's family (the accent itself first), lighter in the dark set.
     pub fn speaker_colour(&self, id: i64) -> Color32 {
-        const DARK: [u32; 6] = [0x5b9bd5, 0x4fb3a5, 0xd4a35a, 0xc97a8f, 0x9d8bd6, 0x8bb36a];
+        const DARK: [u32; 6] = [0x8db4f0, 0x5fc2b2, 0xe6b450, 0xe08aa0, 0xb0a0e8, 0x9fc47a];
         const LIGHT: [u32; 6] = [0x2f74c0, 0x23867a, 0xa8742a, 0xa3506a, 0x6c58b0, 0x5a8738];
         let palette = if self.dark { DARK } else { LIGHT };
         // splitmix-style mix so neighbouring ids land on different hues
@@ -132,9 +160,19 @@ impl Tokens {
         Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 
+    /// `highlight` at `alpha` (0…1).
+    pub fn highlight_alpha(&self, alpha: f32) -> Color32 {
+        self.highlight.gamma_multiply(alpha)
+    }
+
     /// Primary text at `alpha`.
     pub fn text_alpha(&self, alpha: f32) -> Color32 {
         self.text.gamma_multiply(alpha)
+    }
+
+    /// The medium face at `size`.
+    pub fn medium(&self, ctx: &egui::Context, size: f32) -> FontId {
+        font_medium(ctx, size)
     }
 
     /// Body font.
@@ -169,6 +207,37 @@ pub enum FontChoice {
 pub fn install_with(ctx: &egui::Context, font: FontChoice) -> String {
     install_tokens(ctx, Tokens::dark());
     install_fonts(ctx, font)
+}
+
+/// Which token set the window uses (Preferences ▸ Appearance).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Appearance {
+    /// Follow the system's dark / light setting (egui reports it per frame).
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl Appearance {
+    /// The token set for this choice given the system's current setting.
+    pub fn tokens(self, system_dark: bool) -> Tokens {
+        match self {
+            Appearance::System if system_dark => Tokens::dark(),
+            Appearance::System | Appearance::Light => Tokens::light(),
+            Appearance::Dark => Tokens::dark(),
+        }
+    }
+}
+
+/// Swap the token set (keeps the fonts): `apply_appearance` once per frame is cheap — it only
+/// re-installs when the set would change (`Tokens::dark` differs from what is stored).
+pub fn apply_appearance(ctx: &egui::Context, appearance: Appearance) {
+    let system_dark = ctx.input(|i| i.raw.system_theme) != Some(egui::Theme::Light);
+    let want = appearance.tokens(system_dark);
+    if Tokens::get(ctx).dark != want.dark {
+        install_tokens(ctx, want);
+    }
 }
 
 /// SF Pro `GRAD` axis value (400 = the font's default, 1000 = max) compensating for egui's
@@ -321,9 +390,9 @@ pub fn install_tokens(ctx: &egui::Context, t: Tokens) {
     v.extreme_bg_color = t.field;
     v.faint_bg_color = t.inset;
     v.window_stroke = Stroke::new(1.0, t.button_border);
-    v.window_corner_radius = CornerRadius::same(6);
-    v.menu_corner_radius = CornerRadius::same(6);
-    v.selection.bg_fill = t.accent.gamma_multiply(0.55);
+    v.window_corner_radius = CornerRadius::same(CARD_RADIUS as u8);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.selection.bg_fill = t.accent.gamma_multiply(0.4);
     v.selection.stroke = Stroke::new(1.0, t.accent);
     v.override_text_color = Some(t.text);
     v.hyperlink_color = t.accent;
@@ -342,7 +411,11 @@ pub fn install_tokens(ctx: &egui::Context, t: Tokens) {
         active: t.pressed,
         open: t.hover,
     }
-    .apply_to(w, CornerRadius::same(4), Stroke::new(1.0, t.text));
+    .apply_to(
+        w,
+        CornerRadius::same(ROW_RADIUS as u8),
+        Stroke::new(1.0, t.text),
+    );
     w.noninteractive.bg_stroke = Stroke::new(1.0, t.divider);
     w.noninteractive.fg_stroke = Stroke::new(1.0, t.text_secondary);
     w.inactive.bg_stroke = Stroke::new(1.0, t.button_border);
@@ -357,20 +430,20 @@ pub fn install_tokens(ctx: &egui::Context, t: Tokens) {
         egui::Theme::Light
     });
     ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        s.spacing.button_padding = egui::vec2(8.0, 3.0);
+        s.spacing.item_spacing = egui::vec2(6.0, 5.0);
+        s.spacing.button_padding = egui::vec2(10.0, 4.0);
         s.spacing.interact_size.y = 20.0;
         s.spacing.menu_margin = egui::Margin::same(6);
         s.text_styles
-            .insert(egui::TextStyle::Body, FontId::proportional(12.5));
+            .insert(egui::TextStyle::Body, FontId::proportional(scale::BODY));
         s.text_styles
-            .insert(egui::TextStyle::Button, FontId::proportional(12.5));
+            .insert(egui::TextStyle::Button, FontId::proportional(scale::BODY));
         s.text_styles
-            .insert(egui::TextStyle::Small, FontId::proportional(10.5));
+            .insert(egui::TextStyle::Small, FontId::proportional(scale::SMALL));
         s.text_styles
             .insert(egui::TextStyle::Monospace, FontId::monospace(11.5));
         s.text_styles
-            .insert(egui::TextStyle::Heading, FontId::proportional(15.0));
+            .insert(egui::TextStyle::Heading, FontId::proportional(scale::TITLE));
         s.animation_time = 0.12;
         // Tooltips: a slightly longer hover before one appears, and NO grace period — moving to
         // another element hides the tooltip and starts the delay over (egui's default shows the

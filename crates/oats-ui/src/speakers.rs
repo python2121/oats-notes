@@ -129,11 +129,13 @@ pub fn paint_tag(ui: &egui::Ui, t: &Tokens, at: egui::Pos2, label: &RowLabel, ma
         let cut = format!("{}…", text.trim_end());
         galley = p.layout_no_wrap(cut, t.mono(8.5), colour);
     }
-    let rect = Rect::from_min_size(at, galley.size() + vec2(8.0, 2.0));
-    // a tentative match keeps the name and colour but loses the pill
-    if !label.tentative {
-        p.rect_filled(rect, 3.0, colour.gamma_multiply(0.16));
-    }
+    // text only, in the voice's colour (the row's 2 pt voice bar carries the colour too); a
+    // tentative match is the same text, dimmed
+    let colour = if label.tentative {
+        colour.gamma_multiply(0.6)
+    } else {
+        colour
+    };
     p.galley(at + vec2(4.0, 1.0), galley, colour);
 }
 
@@ -277,7 +279,11 @@ fn voice_picker(
     }
     let shown = voices.len().min(PICKER_ROWS);
     if voices.is_empty() {
-        ui.label(RichText::new("No voice matches").size(11.0).weak());
+        ui.label(
+            RichText::new("No voice matches")
+                .size(crate::theme::scale::LABEL)
+                .weak(),
+        );
     }
     if shown < st.rows {
         let row_h = row_h.unwrap_or_else(|| {
@@ -295,7 +301,7 @@ fn voice_picker(
         } else {
             " ".to_owned() // the line is kept, so the height is
         };
-        ui.label(RichText::new(note).size(11.0).weak());
+        ui.label(RichText::new(note).size(crate::theme::scale::LABEL).weak());
     }
     ui.separator();
     if ui
@@ -443,7 +449,7 @@ pub fn speaker_menu(
         } else {
             ui.label(
                 RichText::new("No voice on this line — use “This line was”")
-                    .size(11.0)
+                    .size(crate::theme::scale::LABEL)
                     .weak(),
             );
         }
@@ -468,12 +474,16 @@ pub fn speaker_field(ui: &mut egui::Ui, t: &Tokens, segment: i64) -> Option<Tran
     };
     ui.horizontal(|ui| {
         ui.add_space(12.0);
-        ui.label(RichText::new(label).color(t.text_secondary).size(11.5));
+        ui.label(
+            RichText::new(label)
+                .color(t.text_secondary)
+                .size(crate::theme::scale::LABEL),
+        );
         let r = ui.add(
             egui::TextEdit::singleline(&mut draft.text)
                 .desired_width((ui.available_width() - 12.0).clamp(80.0, 280.0))
                 .hint_text(hint)
-                .font(t.font(12.5)),
+                .font(t.font(crate::theme::scale::BODY)),
         );
         if draft.focus {
             r.request_focus();

@@ -15,8 +15,8 @@ use chrono::{DateTime, Datelike, Local, TimeZone};
 use egui::{Key, RichText, Sense};
 use oats_core::{Node, Origin, Todo, when};
 
-use crate::notes::{chip, chip_max, node_path};
-use crate::theme::Tokens;
+use crate::notes::{chip_max, node_path};
+use crate::theme::{Tokens, scale};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -281,17 +281,17 @@ pub fn todos_view(
         ui.add_space(14.0);
         ui.label(
             RichText::new("Todos")
-                .font(crate::theme::font_medium(ui.ctx(), 15.0))
+                .font(crate::theme::font_medium(ui.ctx(), scale::TITLE))
                 .color(t.text),
         );
         ui.add_space(6.0);
         ui.label(
             RichText::new(format!("{open} open"))
                 .color(t.text_tertiary)
-                .size(11.5),
+                .size(scale::LABEL),
         );
     });
-    ui.add_space(4.0);
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.add_space(14.0);
         // the due field 40 % (140–270 pt), the text field the rest
@@ -347,19 +347,15 @@ pub fn todos_view(
             }
         }
     });
-    ui.add_space(6.0);
+    ui.add_space(10.0);
     if todos.is_empty() {
-        ui.horizontal(|ui| {
-            ui.add_space(14.0);
-            ui.label(
-                RichText::new(
-                    "Nothing to do. Say “hey computer, remind me in 2 days to call the landlord” \
-                     or type one above.",
-                )
-                .color(t.text_tertiary)
-                .size(12.5),
-            );
-        });
+        // (the add field sits above the list, so the sentence points up)
+        crate::oat::empty_state(
+            ui,
+            &t,
+            "Nothing to do. Say “hey computer, remind me…” or add one above.",
+            None,
+        );
         return actions;
     }
     egui::ScrollArea::vertical()
@@ -387,21 +383,24 @@ pub fn todos_view(
                                 "Completed ({})",
                                 todos.len().saturating_sub(open)
                             ))
-                            .font(crate::theme::font_medium(ui.ctx(), 13.0))
+                            .font(crate::theme::font_medium(ui.ctx(), scale::HEADING))
                             .color(t.text_secondary),
                         );
                     });
                     ui.add_space(2.0);
                 }
                 slot.show(ui, "todo-row", |ui| {
-                    todo_row(ui, &t, state, todo, nodes, &now, &mut actions);
+                    todo_row(ui, &t, state, todo, nodes, &now, open == 1, &mut actions);
                 });
             }
             ui.add_space(10.0);
         });
+    crate::widgets::paint_confetti(ui.ctx(), t.highlight);
     actions
 }
 
+/// `last_open`: this is the only open todo left, so ticking it bursts the confetti.
+#[allow(clippy::too_many_arguments)]
 fn todo_row(
     ui: &mut egui::Ui,
     t: &Tokens,
@@ -409,19 +408,23 @@ fn todo_row(
     todo: &Todo,
     nodes: &[Node],
     now: &DateTime<Local>,
+    last_open: bool,
     actions: &mut Vec<TodoAction>,
 ) {
     ui.horizontal_top(|ui| {
         ui.add_space(12.0);
         let mut done = todo.done();
-        if crate::widgets::check_box(ui, &mut done, &t.font(13.0), ("todo", todo.id))
-            .on_hover_text(if todo.done() {
-                "Mark not done"
-            } else {
-                "Mark done"
-            })
-            .changed()
-        {
+        let resp =
+            crate::widgets::check_box(ui, &mut done, &t.font(scale::BODY), ("todo", todo.id))
+                .on_hover_text(if todo.done() {
+                    "Mark not done"
+                } else {
+                    "Mark done"
+                });
+        if resp.changed() {
+            if done && !todo.done() && last_open {
+                crate::widgets::burst(ui.ctx(), resp.rect.center());
+            }
             actions.push(TodoAction::SetDone(todo.id, done));
         }
         ui.vertical(|ui| {
@@ -452,7 +455,7 @@ fn todo_row(
                     state.editing = None;
                 }
             } else {
-                let mut text = RichText::new(&todo.text).size(13.0);
+                let mut text = RichText::new(&todo.text).size(scale::BODY);
                 text = if todo.done() {
                     text.color(t.text_tertiary)
                 } else {
@@ -501,7 +504,7 @@ fn todo_row(
                     ui.label(
                         RichText::new(format!("done {}", absolute(at, now)))
                             .color(t.text_disabled)
-                            .size(11.0),
+                            .size(scale::LABEL),
                     );
                 } else if editing_due {
                     due_editor(ui, t, state, todo, actions);
@@ -510,7 +513,7 @@ fn todo_row(
                     let col = if overdue { t.danger } else { t.text_secondary };
                     let resp = ui
                         .add(
-                            egui::Label::new(RichText::new(label).color(col).size(11.0))
+                            egui::Label::new(RichText::new(label).color(col).size(scale::LABEL))
                                 .sense(Sense::click()),
                         )
                         .on_hover_text(if overdue {
@@ -522,17 +525,25 @@ fn todo_row(
                         open_due_editor(state, todo);
                     }
                 }
+                // the source is metadata, not a control: plain small text, no pill
+                if todo.source != Origin::User {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(source_label(todo.source))
+                                .color(t.text_tertiary)
+                                .size(scale::SMALL),
+                        )
+                        .truncate(),
+                    );
+                }
                 if !todo.done()
                     && let Some(s) = snooze_label(todo, now)
                 {
-                    ui.label(RichText::new(s).color(t.text_tertiary).size(11.0));
+                    ui.label(RichText::new(s).color(t.text_tertiary).size(scale::LABEL));
                 }
                 if let Some(n) = node {
                     let w = ui.available_width();
                     chip_max(ui, t, &node_path(nodes, n), true, w);
-                }
-                if todo.source != Origin::User {
-                    chip(ui, t, source_label(todo.source), false);
                 }
             });
         });

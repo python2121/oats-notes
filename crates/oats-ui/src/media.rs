@@ -23,7 +23,7 @@ use oats_core::store::{MediaEntry, collapse_plays};
 use oats_core::{Episode, MediaClass, MediaPlay};
 
 use crate::notes::BrainStatus;
-use crate::theme::Tokens;
+use crate::theme::{ROW_RADIUS, Tokens, scale};
 use crate::thumbs::Thumbs;
 use crate::transcript::{TranscriptFocus, day_heading, day_of, focus_row, near_viewport};
 
@@ -31,7 +31,7 @@ use crate::transcript::{TranscriptFocus, day_heading, day_of, focus_row, near_vi
 pub const MEDIA_PAGE: usize = 200;
 /// The thumbnail slot, in points (16:9).
 pub const THUMB_SIZE: egui::Vec2 = egui::vec2(96.0, 54.0);
-const ROW_H: f32 = 72.0;
+const ROW_H: f32 = 78.0;
 const MARGIN: f32 = 14.0;
 
 /// The loaded part of the history: rows (folded), and where the next page starts.
@@ -246,14 +246,11 @@ pub fn media_view(
     let t = Tokens::get(ui.ctx());
     let mut actions = Vec::new();
     if pages.entries.is_empty() && !pages.has_more {
-        let rect = ui.available_rect_before_wrap();
-        ui.put(
-            rect,
-            egui::Label::new(
-                egui::RichText::new("Nothing watched yet.")
-                    .font(t.font(12.5))
-                    .color(t.text_tertiary),
-            ),
+        crate::oat::empty_state(
+            ui,
+            &t,
+            "Nothing watched yet. Videos and music heard on system audio are listed here.",
+            None,
         );
         return actions;
     }
@@ -281,7 +278,7 @@ pub fn media_view(
                         ui.add_space(MARGIN);
                         ui.label(
                             egui::RichText::new(heading)
-                                .font(crate::theme::font_medium(ui.ctx(), 13.5))
+                                .font(crate::theme::font_medium(ui.ctx(), scale::HEADING))
                                 .color(t.text),
                         );
                     });
@@ -304,7 +301,7 @@ pub fn media_view(
                         ui.add_space(MARGIN);
                         ui.label(
                             egui::RichText::new("Loading older…")
-                                .font(t.font(11.5))
+                                .font(t.font(scale::LABEL))
                                 .color(t.text_tertiary),
                         );
                     })
@@ -339,7 +336,7 @@ fn media_row(
         let painter = ui.painter_at(rect);
         let row = rect.shrink2(vec2(4.0, 1.0));
         if resp.hovered() || resp.context_menu_opened() {
-            painter.rect_filled(row, 6.0, t.hover.gamma_multiply(0.6));
+            painter.rect_filled(row, ROW_RADIUS, t.hover.gamma_multiply(0.6));
         }
         // the thumbnail slot
         let slot = Rect::from_min_size(
@@ -356,22 +353,16 @@ fn media_row(
         match tex {
             Some(tex) => {
                 egui::Image::new((tex.id(), THUMB_SIZE))
-                    .corner_radius(4.0)
+                    .corner_radius(6.0)
                     .paint_at(ui, slot);
             }
             None => {
-                painter.rect(
-                    slot,
-                    4.0,
-                    t.field,
-                    egui::Stroke::new(1.0, t.button_border),
-                    egui::StrokeKind::Inside,
-                );
+                painter.rect_filled(slot, 6.0, t.inset);
                 painter.text(
                     slot.center(),
                     Align2::CENTER_CENTER,
                     "▶",
-                    t.font(16.0),
+                    t.font(scale::TITLE),
                     t.text_tertiary,
                 );
             }
@@ -380,18 +371,13 @@ fn media_row(
     // the text column: title, source, time · duration, and the link (its own click target)
     let x = rect.left() + MARGIN + THUMB_SIZE.x + 12.0;
     let width = rect.right() - MARGIN - x;
-    let mut y = rect.top() + 5.0;
+    let mut y = rect.top() + 8.0;
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
         for (text, font, color, gap) in [
-            (
-                title.as_str(),
-                crate::theme::font_medium(ui.ctx(), 13.5),
-                t.text,
-                2.0,
-            ),
-            (&source_line(p), t.font(11.5), t.text_secondary, 0.0),
-            (&time_line(e), t.font(11.5), t.text_tertiary, 1.0),
+            (title.as_str(), t.font(scale::HEADING), t.text, 2.0),
+            (&source_line(p), t.font(scale::LABEL), t.text_secondary, 0.0),
+            (&time_line(e), t.font(scale::LABEL), t.text_tertiary, 1.0),
         ] {
             let g = one_line(ui, text, font, color, width);
             let h = g.size().y;
@@ -400,7 +386,7 @@ fn media_row(
         }
     }
     if let Some(u) = &url {
-        let galley = one_line(ui, u, t.font(11.0), t.accent, width);
+        let galley = one_line(ui, u, t.font(scale::SMALL), t.accent, width);
         let at = pos2(x, y);
         let link_rect = Rect::from_min_size(at, galley.size());
         let link = ui

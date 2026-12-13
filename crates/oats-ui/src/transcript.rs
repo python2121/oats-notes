@@ -372,13 +372,11 @@ pub fn transcript_list(
     let t = Tokens::get(ui.ctx());
     let mut actions = Vec::new();
     if pages.rows.is_empty() && !pages.has_earlier && !pages.has_later {
-        let rect = ui.available_rect_before_wrap();
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
+        crate::oat::empty_state(
+            ui,
+            &t,
             "Nothing yet. Start listening and OatsNotes will transcribe what it hears.",
-            t.font(12.5),
-            t.text_tertiary,
+            None,
         );
         return actions;
     }
@@ -426,6 +424,13 @@ pub fn transcript_list(
             if emit && has_earlier && near_viewport(r, view) {
                 actions.push(TranscriptAction::LoadEarlier);
             }
+            // live segments (a few new rows at the END since the last frame; a page load
+            // brings many, and nothing animates on the list's first frame) fade and slide in
+            let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+            let new = crate::widgets::newly_seen(ui.ctx(), ui.id().with("live-rows"), &ids);
+            if !new.is_empty() && new.len() <= 3 && ids.ends_with(&new) {
+                crate::widgets::arrivals(ui.ctx(), arrivals_key(), &new);
+            }
             let mut next_break = breaks.iter().peekable();
             for (i, row) in rows.iter().enumerate() {
                 if let Some((_, day)) = next_break.next_if(|(at, _)| *at == i) {
@@ -439,13 +444,19 @@ pub fn transcript_list(
                         ui.add_space(14.0);
                         ui.label(
                             egui::RichText::new(heading)
-                                .font(crate::theme::font_medium(ui.ctx(), 13.5))
+                                .font(crate::theme::font_medium(
+                                    ui.ctx(),
+                                    crate::theme::scale::HEADING,
+                                ))
                                 .color(t.text),
                         );
                     });
                     ui.add_space(4.0);
                 }
-                let rect = transcript_row(ui, &t, row, rows, draft, &mut actions);
+                let arrived = crate::widgets::arrived_at(ui.ctx(), arrivals_key(), row.id);
+                let rect = crate::widgets::slide_in(ui, arrived, |ui| {
+                    transcript_row(ui, &t, row, rows, draft, &mut actions)
+                });
                 focus_row(ui, &t, focus, row.id, rect);
                 let y = rect.top() - origin;
                 if was_armed {
@@ -525,8 +536,11 @@ pub(crate) fn focus_row(
         focus.flash = None;
         return;
     }
-    ui.painter()
-        .rect_filled(rect, 4.0, t.accent_alpha(0.28 * left as f32));
+    ui.painter().rect_filled(
+        rect,
+        crate::theme::ROW_RADIUS,
+        t.highlight_alpha(0.25 * left as f32),
+    );
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(33));
 }
@@ -553,7 +567,10 @@ pub fn transcript_rows(
                 ui.add_space(14.0);
                 ui.label(
                     egui::RichText::new(heading)
-                        .font(crate::theme::font_medium(ui.ctx(), 12.5))
+                        .font(crate::theme::font_medium(
+                            ui.ctx(),
+                            crate::theme::scale::HEADING,
+                        ))
                         .color(t.text_secondary),
                 );
             });
@@ -566,6 +583,11 @@ pub fn transcript_rows(
 
 /// Width of the time column.
 const TIME_W: f32 = 60.0;
+
+/// The arrival stamps of live rows (`widgets::arrivals`).
+fn arrivals_key() -> egui::Id {
+    egui::Id::new("transcript-arrivals")
+}
 
 /// The label a row's lane gets in the list ("them" for system audio, "media" for a YouTube
 /// video / music on it, none for the microphone); echoes are never listed.
@@ -619,7 +641,7 @@ fn transcript_row(
                 ),
                 egui::Label::new(
                     egui::RichText::new(crate::timefmt::clock_col(row.started_at, &Local))
-                        .font(t.mono(10.5))
+                        .font(t.mono(crate::theme::scale::SMALL))
                         .color(t.text_tertiary),
                 )
                 .selectable(true)
@@ -634,9 +656,13 @@ fn transcript_row(
                 ui.set_width(w);
                 ui.add_space(1.0);
                 let text = ui.add(
-                    egui::Label::new(egui::RichText::new(&row.text).color(t.text).size(13.0))
-                        .wrap()
-                        .selectable(true),
+                    egui::Label::new(
+                        egui::RichText::new(&row.text)
+                            .color(t.text)
+                            .size(crate::theme::scale::BODY),
+                    )
+                    .wrap()
+                    .selectable(true),
                 );
                 // The label's hit area is widened to the whole text column AND the row's full
                 // height (egui keeps the LAST rect registered under an id for the next frame's
@@ -732,14 +758,30 @@ fn transcript_row(
     if selected {
         ui.painter().set(
             fill,
-            egui::Shape::rect_filled(rect, 4.0, t.accent_alpha(0.18)),
+            egui::Shape::rect_filled(rect, crate::theme::ROW_RADIUS, t.accent_alpha(0.18)),
+        );
+    }
+    // a 2 pt bar in the voice's colour at the row's left: who spoke, readable down a page
+    if let Some(label) = crate::speakers::row_label(row, &voices) {
+        let colour = crate::speakers::tag_colour(t, label.voice);
+        ui.painter().rect_filled(
+            Rect::from_min_max(
+                pos2(rect.left() + 1.0, rect.top() + 4.0),
+                pos2(rect.left() + 3.0, rect.bottom() - 4.0),
+            ),
+            1.0,
+            colour.gamma_multiply(if label.tentative { 0.5 } else { 0.9 }),
         );
     }
     if resp.contains_pointer() || resp.context_menu_opened() {
         if !selected {
             ui.painter().set(
                 fill,
-                egui::Shape::rect_filled(rect, 4.0, t.hover.gamma_multiply(0.6)),
+                egui::Shape::rect_filled(
+                    rect,
+                    crate::theme::ROW_RADIUS,
+                    t.hover.gamma_multiply(0.6),
+                ),
             );
         }
         if let Some(c) = row.confidence {
@@ -747,7 +789,7 @@ fn transcript_row(
                 pos2(rect.right() - 8.0, rect.top() + 5.0),
                 Align2::RIGHT_TOP,
                 format!("{:.0}%", c * 100.0),
-                t.mono(9.5),
+                t.mono(crate::theme::scale::SMALL),
                 t.text_tertiary,
             );
         }
