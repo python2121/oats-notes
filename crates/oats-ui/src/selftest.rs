@@ -332,6 +332,12 @@ pub fn harness(
         harness.step();
         std::thread::sleep(Duration::from_millis(10));
     }
+    if options.light {
+        harness
+            .state_mut()
+            .selftest_set_appearance(crate::theme::Appearance::Light);
+        harness.step();
+    }
     if options.no_sidebar {
         harness.state_mut().run(Command::ToggleSidebar);
     }

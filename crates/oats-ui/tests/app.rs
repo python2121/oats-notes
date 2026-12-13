@@ -113,7 +113,10 @@ fn build_stepped(
             ..StartedAudio::mic(Box::new(()))
         })
     });
-    let mut builder = Harness::builder().with_size(egui::vec2(1100.0, 720.0));
+    // 1100×760: the Preferences sheet is a scrolling column constrained to the window, and the
+    // Apps-table tests click its last rows (Discord, Slack) without scrolling — they must be in
+    // view; the narrow-window gate (`every_view_fits_a_constrained_window`) has its own size
+    let mut builder = Harness::builder().with_size(egui::vec2(1100.0, 760.0));
     if let Some(dt) = step_dt {
         builder = builder.with_step_dt(dt).with_max_steps(200);
     }
@@ -3596,6 +3599,21 @@ fn every_view_fits_a_constrained_window() {
     ];
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]));
     let mut failures = Vec::new();
+    // every view in both token sets (Preferences ▸ Appearance ▸ Light swaps only colours,
+    // but the gate is cheap and the light set must never be the one that regresses)
+    let views: Vec<(String, SelftestOptions)> = views
+        .into_iter()
+        .flat_map(|(name, options)| {
+            let light = SelftestOptions {
+                light: true,
+                ..options.clone()
+            };
+            [
+                (name.to_owned(), options),
+                (format!("{name} (light)"), light),
+            ]
+        })
+        .collect();
     for (name, options) in views {
         let dir = TempDir::new("fit");
         let store = Store::open(&dir.db()).unwrap();

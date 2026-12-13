@@ -22,6 +22,8 @@ use crate::widgets::inset_wrapped;
 #[derive(Clone, Debug, PartialEq)]
 pub enum NotesAction {
     InterpretNow,
+    /// The All notes empty state's "Start listening" (a no-op while listening).
+    StartListening,
     ReviewNow,
     Reorganise,
     Reinterpret(i64),
@@ -379,6 +381,9 @@ impl RowMarks {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NotesState {
     pub show_changes: bool,
+    /// Listening is on (set by the app every frame): the empty state then offers no
+    /// "Start listening".
+    pub listening: bool,
     /// Low-signal episodes expanded by the user.
     pub expanded: Vec<i64>,
     /// A node view's raw transcript section is open (collapsed by default).
@@ -1843,12 +1848,15 @@ pub fn notes_view(
     ui.add_space(4.0);
     ui.separator();
     if episodes.is_empty() {
-        crate::oat::empty_state(
+        let action = (!state.listening).then_some("Start listening");
+        if crate::oat::empty_state(
             ui,
             &t,
             "No notes yet. Notes appear here as the brain interprets what it hears.",
-            None,
-        );
+            action,
+        ) {
+            actions.push(NotesAction::StartListening);
+        }
         return actions;
     }
     let opts = ListOpts {

@@ -141,6 +141,8 @@ pub struct AppPrefs {
     /// after it are deleted; the earlier history stays until the user asks for it to go too
     /// (then 0 = everything).
     pub drop_transcripts_from: i64,
+    /// The token set: follow the system, or always dark / light (Preferences ▸ Appearance).
+    pub appearance: crate::theme::Appearance,
 }
 
 impl Default for AppPrefs {
@@ -161,6 +163,7 @@ impl Default for AppPrefs {
             speakers: false,
             keep_transcripts: true,
             drop_transcripts_from: 0,
+            appearance: crate::theme::Appearance::default(),
         }
     }
 }
@@ -3300,6 +3303,11 @@ impl OatsApp {
         for a in actions {
             match a {
                 NotesAction::InterpretNow => self.run(Command::InterpretNow),
+                NotesAction::StartListening => {
+                    if !self.is_listening() {
+                        self.run(Command::ToggleListening);
+                    }
+                }
                 NotesAction::ReviewNow => self.run(Command::ReviewNow),
                 NotesAction::Reorganise => self.run(Command::Reorganise),
                 NotesAction::Reinterpret(id) => self.brain_send(BrainCommand::Reinterpret(id)),
@@ -3911,6 +3919,7 @@ impl OatsApp {
         let mut sound = self.prefs.command_sound;
         let mut listen_at_launch = self.prefs.listen_at_launch;
         let mut clock_24h = self.prefs.clock_24h;
+        let mut appearance = self.prefs.appearance;
         let mut thumbnails = self.prefs.fetch_thumbnails;
         let mut keep = self.prefs.keep_transcripts;
         let mut purge_old = false;
@@ -4009,6 +4018,23 @@ impl OatsApp {
                                 t,
                                 "Action items for you are yours; summaries can use your name.",
                             );
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                use crate::theme::Appearance;
+                                ui.label(egui::RichText::new("Appearance").color(t.text_secondary));
+                                for (choice, label, hint) in [
+                                    (
+                                        Appearance::System,
+                                        "System",
+                                        "Follows the system's light / dark setting as it changes",
+                                    ),
+                                    (Appearance::Dark, "Dark", "Always the dark set"),
+                                    (Appearance::Light, "Light", "Always the light set"),
+                                ] {
+                                    ui.radio_value(&mut appearance, choice, label)
+                                        .on_hover_text(hint);
+                                }
+                            });
                         });
                         prefs_tile(ui, t, "Listening", |ui| {
                             ui.checkbox(
@@ -4149,6 +4175,7 @@ impl OatsApp {
         self.prefs.command_sound = sound;
         self.prefs.listen_at_launch = listen_at_launch;
         self.prefs.clock_24h = clock_24h;
+        self.prefs.appearance = appearance;
         self.prefs.fetch_thumbnails = thumbnails;
         if keep != self.prefs.keep_transcripts {
             self.prefs.keep_transcripts = keep;
@@ -4826,6 +4853,11 @@ impl OatsApp {
     }
 
     /// Selftest only: show the Listening state with a fixed input level, no audio opened.
+    /// The selftest's `--light`: render with the light token set.
+    pub(crate) fn selftest_set_appearance(&mut self, appearance: crate::theme::Appearance) {
+        self.prefs.appearance = appearance;
+    }
+
     pub(crate) fn selftest_fake_listening(&mut self, rms_db: f32, in_speech: bool) {
         self.capture = Some(Box::new(()));
         self.mic_on = self.prefs.lanes.mic;
@@ -4841,6 +4873,8 @@ impl eframe::App for OatsApp {
     // everything the status item drives lives here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::timefmt::set_24h(self.prefs.clock_24h);
+        // the token set the preference asks for (a compare per frame; re-installed on change)
+        crate::theme::apply_appearance(ctx, self.prefs.appearance);
         self.poll_quit_flag(ctx);
         self.handle_events();
         self.brain_status.now = ctx.input(|i| i.time);
@@ -4878,6 +4912,7 @@ impl eframe::App for OatsApp {
         crate::move_to::drop_stale_split(&mut self.notes_state.split_draft);
         // every card's brain buttons read it (All notes, a project page, a single note, search)
         self.notes_state.brain.clone_from(&self.brain_status);
+        self.notes_state.listening = self.is_listening();
         crate::speakers::publish(&ctx, self.speakers.clone());
         let mut cmds = self.handle_keys(&ctx);
         cmds.extend(self.undo_keys(&ctx));
@@ -5405,6 +5440,7 @@ mod tests {
             speakers: true,
             keep_transcripts: false,
             drop_transcripts_from: 1_700_000_000_000,
+            appearance: crate::theme::Appearance::Light,
         };
         prefs.store(&mut s);
         assert_eq!(AppPrefs::load(&s), prefs);
