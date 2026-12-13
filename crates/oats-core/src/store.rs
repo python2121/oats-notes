@@ -3469,6 +3469,50 @@ impl Store {
         Ok(rows)
     }
 
+    /// The most used tags (topics) of real notes — not low-signal, not media — as
+    /// `(name, notes)`, most notes first, then by name; spelling and case folded like
+    /// [`Self::search_tags`] (one tag named by its most common spelling). The interpreter is
+    /// shown them so it reuses a tag instead of coining a near-twin.
+    pub fn top_tags(&self, limit: usize) -> Result<Vec<(String, i64)>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT episodes.id, j.value FROM episodes,
+                 json_each(CASE WHEN json_valid(episodes.topics_json)
+                           THEN episodes.topics_json ELSE '[]' END) AS j
+             WHERE j.type = 'text' AND episodes.low_signal = 0 AND episodes.kind != 'media'",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        type Tag = (HashMap<String, i64>, HashSet<i64>);
+        let mut tags: HashMap<String, Tag> = HashMap::new();
+        for (episode, name) in rows {
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if name.is_empty() {
+                continue;
+            }
+            let entry = tags.entry(name.to_lowercase()).or_default();
+            *entry.0.entry(name).or_default() += 1;
+            entry.1.insert(episode);
+        }
+        let mut out: Vec<(String, i64)> = tags
+            .into_iter()
+            .map(|(key, (spellings, notes))| {
+                let name = spellings
+                    .into_iter()
+                    .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                    .map(|(n, _)| n)
+                    .unwrap_or(key);
+                (name, notes.len() as i64)
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        });
+        out.truncate(limit);
+        Ok(out)
+    }
+
     /// Tags (the topics on notes) matching `query`, as `(name, notes carrying it)`, at most
     /// `limit`. One word: the tags containing it (case-insensitive). Several words: the tags
     /// containing ANY of them (one-letter words are ignored then), ranked by how many of the
@@ -4649,6 +4693,43 @@ mod tests {
         )?;
         assert!(!s.episode_filed_by_user(e.id)?, "every move to A undone");
         assert!(!s.episode_filed_by_user(9999)?);
+        Ok(())
+    }
+
+    /// The most used tags of real notes come first, case and spacing folded; low-signal and
+    /// media notes don't count.
+    #[test]
+    fn top_tags_ranks_real_notes_tags_by_use() -> R {
+        let s = Store::open_in_memory()?;
+        let note = |topics: &[&str], low: bool| -> Result<Episode, StoreError> {
+            s.insert_episode(
+                0,
+                10,
+                &EpisodeContent {
+                    topics: topics.iter().map(|t| t.to_string()).collect(),
+                    low_signal: low,
+                    ..Default::default()
+                },
+                1,
+            )
+        };
+        note(&["COD delay", "Commerce"], false)?;
+        note(&["cod  delay", "battery supply"], false)?;
+        note(&["Commerce"], false)?;
+        note(&["COD delay"], false)?;
+        note(&["television", "television"], true)?;
+        let media = note(&["video tag"], false)?;
+        s.set_episode_kind(media.id, crate::store::EPISODE_MEDIA)?;
+        let tags = s.top_tags(40)?;
+        assert_eq!(
+            tags,
+            vec![
+                ("COD delay".to_owned(), 3),
+                ("Commerce".to_owned(), 2),
+                ("battery supply".to_owned(), 1)
+            ]
+        );
+        assert_eq!(s.top_tags(1)?.len(), 1);
         Ok(())
     }
 

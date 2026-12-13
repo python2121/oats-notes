@@ -1866,6 +1866,7 @@ impl Worker {
                 Some(model.clone()),
                 &titles,
                 &series,
+                &interpret::prompt_tags(&w.store),
                 &w.speaker_map(),
             );
             let resp = w.call(&req).map_err(JobError::from)?;
@@ -2167,6 +2168,7 @@ impl Worker {
             Some(model.to_owned()),
             &titles,
             &series,
+            &interpret::prompt_tags(&self.store),
             &self.speaker_map(),
         );
         let resp = match self.call(&req) {

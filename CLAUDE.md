@@ -639,6 +639,11 @@ scheduler, all platform-neutral, all testable without the CLI (a fake `claude` s
   **The user's own projects**: `render_tree` appends ` · yours` to every project / topic with
   `created_by = user`; the interpret, review and reorganise system prompts say these are
   deliberate homes, often the user's name for a series.
+  **Tags are reused**: the interpret user prompt's `{{tags}}` section ("Tags already in use",
+  `interpret::render_tags`) lists the `PROMPT_TAGS` = 40 most used tags of real notes
+  (`Store::top_tags`: not low-signal, not media, case/spacing folded, most notes first;
+  `interpret::prompt_tags`, passed to `interpret_request_full(…, series, tags, speakers)`), and
+  the system prompt says to reuse one when it fits.
   Evidence and further proposals: `docs/organisation-review-2026-12.md`.
 - `hotword`: "hey computer" / "hey oats" (`OATS_HOTWORDS`) detected on segment TEXT,
   punctuation-insensitive, and only on the user's own microphone (`hotword::can_command`: a
