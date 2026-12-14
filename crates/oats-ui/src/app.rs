@@ -640,9 +640,6 @@ pub struct OatsApp {
     engine_name: String,
     /// Latest input level: RMS dBFS and whether a segment is open — the louder lane.
     level: Option<(f32, bool)>,
-    /// When the last `Level` event arrived: the listening dot takes one breath per event
-    /// ([`BREATH`]), so a quiet room leaves it still.
-    breath_at: Option<std::time::Instant>,
     /// The microphone lane is running in this listening session.
     mic_on: bool,
     /// The system-audio lane is running in this listening session.
@@ -814,7 +811,6 @@ impl OatsApp {
             status: PipelineStatus::Loading("Starting…".to_owned()),
             engine_name: String::new(),
             level: None,
-            breath_at: None,
             mic_on: false,
             system_on: false,
             on_call: false,
@@ -2800,7 +2796,6 @@ impl OatsApp {
                             rms_db_mic.max(rms_db_system),
                             in_speech_mic || in_speech_system,
                         ));
-                        self.breath_at = Some(std::time::Instant::now());
                     }
                 }
                 PipelineEvent::Segment(row) if row.echo_of.is_some() => {
@@ -3821,7 +3816,12 @@ impl OatsApp {
         let listening = self.is_listening();
         let enabled = listening || self.status == PipelineStatus::Idle;
         let lanes = self.lanes_shown();
-        listening_dot(ui, t, listening, self.breath_at);
+        listening_dot(
+            ui,
+            t,
+            listening,
+            self.level.is_some_and(|(_, speech)| speech),
+        );
         ui.add_space(8.0);
         let tip = if lanes.mic {
             "Listening to the microphone (you) — click to turn off"
@@ -4639,18 +4639,12 @@ fn pill(ui: &mut egui::Ui, t: &Tokens, label: &str, on: bool, enabled: bool) -> 
     resp
 }
 
-/// One breath of the listening dot (seconds): it swells and settles once per `Level` event.
-pub const BREATH: f32 = 0.35;
-
-/// The listening dot: 8 pt in the highlight colour while listening (the disabled colour
-/// otherwise), taking one breath — a swell of 2 pt that eases back over [`BREATH`] — each
-/// time a `Level` event arrived at `breath_at`. Repaints only during a breath.
-fn listening_dot(
-    ui: &mut egui::Ui,
-    t: &Tokens,
-    listening: bool,
-    breath_at: Option<std::time::Instant>,
-) {
+/// The listening dot: a steady 8 pt dot in the highlight colour while listening (the
+/// disabled colour otherwise). Its soft halo shows only while a segment is open (`speech`),
+/// a state change, not an animation: it never swells or pulses — a call's `Level` events
+/// arrive 4× a second, and a dot breathing on each is a distraction — and it never
+/// requests a repaint.
+fn listening_dot(ui: &mut egui::Ui, t: &Tokens, listening: bool, speech: bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(14.0, 22.0), Sense::hover());
     resp.on_hover_text(if listening {
         "Listening"
@@ -4660,25 +4654,14 @@ fn listening_dot(
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let mut r = 4.0;
+    let r = 4.0;
     let col = if listening {
         t.highlight
     } else {
         t.text_disabled
     };
-    if listening
-        && crate::widgets::motion(ui.ctx())
-        && let Some(at) = breath_at
-    {
-        let x = (at.elapsed().as_secs_f32() / BREATH).clamp(0.0, 1.0);
-        if x < 1.0 {
-            // out and back: a sine hump
-            r += 2.0 * (x * std::f32::consts::PI).sin();
-            ui.ctx().request_repaint();
-        }
-    }
     let c = rect.center();
-    if listening {
+    if listening && speech {
         ui.painter()
             .circle_filled(c, r + 3.0, t.highlight_alpha(0.18));
     }
@@ -4864,7 +4847,6 @@ impl OatsApp {
         self.system_on = self.prefs.lanes.system;
         self.status = PipelineStatus::Listening;
         self.level = Some((rms_db, in_speech));
-        self.breath_at = None;
     }
 }
 

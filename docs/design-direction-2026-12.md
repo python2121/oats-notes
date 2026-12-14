@@ -252,9 +252,9 @@ bar at the left; category rows in the medium face; disclosure triangles rotate o
 (`widgets::disclosure`); "No projects yet" became "Nothing filed here yet".
 
 **Control bar** (follow-up 5, partly): the listening dot sits before the lane pills, honey
-while listening, and takes one 0.35 s breath per `Level` event; the pills are borderless
+while listening, with a halo while a segment is open (the 0.35 s breath per `Level` event shipped first and was pulled the next day: on a call it pulsed continuously and distracted); the pills are borderless
 tonal; the level meter keeps its single bar (the 12-bar meter was not built — the bar
-already repaints only on `Level` events and the breath carries the "alive" signal).
+already repaints only on `Level` events and carries the "alive" signal).
 
 **Note cards** (follow-up 7, partly): the title row sits on a tinted header band with the
 filing pill in its meta line; a note the brain just filed slides into the sidebar layer and
@@ -290,7 +290,7 @@ follows egui's reported system theme), `--selftest --light`, and the narrow-wind
 runs every view in both sets. `docs/design/project-light-after.png` and
 `listening-light-after.png` show it.
 
-**Animations** (the owner's items 4–10): 4 listening breath (on `Level` events only) ✓;
+**Animations** (the owner's items 4–10): 4 listening breath ✓ then removed (too much on a call; the dot is steady);
 5 transcript lines arriving ✓; 6 a note being born ✓ (sidebar row and list row; the card
 glows when it is open); 7 completion confetti ✓ — six honey particles for 0.4 s
 (`widgets::burst` / `paint_confetti`, on a foreground layer) when the LAST open action item
