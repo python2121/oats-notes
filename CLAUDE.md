@@ -522,6 +522,15 @@ hotword; hotwords are unchanged.
   rows around that segment (replacing the loaded range when it is not in it), scrolls to the row and flashes it 1.5 s
   (`transcript::TranscriptFocus`, consumed when the row is laid out; stick-to-bottom is off
   while it runs). No source / deleted: "No transcript for this item" in the status strip.
+  **Every hover that leads to the transcript names the line's full date and time**
+  (`timefmt::date_time`: "Thu 12 Dec, 2:31 pm", the year added when it is not this year):
+  a transcript row's and a search hit's time column ("Mon 14 Dec, 9:04 am" over the speaker's
+  line), and "Show in transcript at Thu 12 Dec, 2:31 pm" (`transcript::show_in_transcript`)
+  on calendar chips, day-panel event / todo rows, todo text and a note card's item links. The
+  calendar and todos get the times from `transcript::SaidAt` (event id / todo id → the line's
+  start), which the app rebuilds with the events and todos (`OatsApp::load_said_at`: two
+  queries, `Store::segment_times` + `Store::episode_first_times`, the same rule as the jump);
+  an item without a line keeps the bare "Show in transcript".
 
 ## The brain (`crates/oats-brain`)
 
@@ -1222,11 +1231,6 @@ Organisation (from `docs/organisation-review-2026-12.md`; proposals 1–8 and 10
 `created_at = 0` bug (11). Also not built: unlearning a series slot on the UI's ⌘Z of a move,
 and a UI for the learned slots. Deliberately not: minimum-notes or stale-archive rules before
 ~40 projects.
-
-UI: hovering a transcript row's timestamp should show the full date and time, not the time
-alone; and every hover on text that leads to the transcript (calendar chips and day-panel rows,
-todo text, a note's "Show in transcript" links, search hits) should show the line's date and
-time (`timefmt`, one shared helper).
 
 Brain: undo for node merges (recorded, not reversible yet), reminders that notify outside
 the window (macOS notifications; today they pop up in the window only), a week-start pref

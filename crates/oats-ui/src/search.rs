@@ -304,10 +304,11 @@ fn transcript_hit(ui: &mut egui::Ui, t: &Tokens, row: &TranscriptRow, hl: &str) 
         ui.add_space(8.0);
         let voices = crate::speakers::map(ui.ctx());
         let tag = crate::speakers::row_label(row, &voices);
-        let (time_rect, _) = ui.allocate_exact_size(
+        let (time_rect, time_resp) = ui.allocate_exact_size(
             vec2(60.0, if tag.is_some() { 32.0 } else { 18.0 }),
             Sense::hover(),
         );
+        time_resp.on_hover_text(crate::timefmt::date_time(row.started_at, &Local));
         ui.painter().text(
             pos2(time_rect.left() + 4.0, time_rect.top() + 3.0),
             Align2::LEFT_TOP,

@@ -17,6 +17,7 @@ use oats_core::{Node, Origin, Todo, when};
 
 use crate::notes::{chip_max, node_path};
 use crate::theme::{Tokens, scale};
+use crate::transcript::{SaidAt, show_in_transcript};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -264,6 +265,7 @@ pub fn todos_view(
     state: &mut TodosState,
     todos: &[Todo],
     nodes: &[Node],
+    said: &SaidAt,
 ) -> Vec<TodoAction> {
     let t = Tokens::get(ui.ctx());
     let mut actions = Vec::new();
@@ -390,7 +392,17 @@ pub fn todos_view(
                     ui.add_space(2.0);
                 }
                 slot.show(ui, "todo-row", |ui| {
-                    todo_row(ui, &t, state, todo, nodes, &now, open == 1, &mut actions);
+                    todo_row(
+                        ui,
+                        &t,
+                        state,
+                        todo,
+                        nodes,
+                        said.todos.get(&todo.id).copied(),
+                        &now,
+                        open == 1,
+                        &mut actions,
+                    );
                 });
             }
             ui.add_space(10.0);
@@ -407,6 +419,7 @@ fn todo_row(
     state: &mut TodosState,
     todo: &Todo,
     nodes: &[Node],
+    said_at: Option<i64>,
     now: &DateTime<Local>,
     last_open: bool,
     actions: &mut Vec<TodoAction>,
@@ -464,7 +477,7 @@ fn todo_row(
                 let shows = todo.source_segment_id.is_some();
                 let mut resp = ui.add(egui::Label::new(text).wrap().sense(Sense::click()));
                 if shows {
-                    resp = resp.on_hover_text("Show in transcript");
+                    resp = resp.on_hover_text(show_in_transcript(said_at));
                 }
                 if shows && resp.clicked() {
                     actions.push(TodoAction::Show(todo.id));

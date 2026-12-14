@@ -783,10 +783,7 @@ fn item_line(
                 return;
             };
             let bg = ui.painter().add(egui::Shape::Noop);
-            let when = at
-                .map(|ms| crate::timefmt::clock(ms, &Local).trim().to_owned())
-                .map(|c| format!("Show in transcript at {c}"))
-                .unwrap_or_else(|| "Show in transcript".to_owned());
+            let when = crate::transcript::show_in_transcript(at);
             let resp = ui
                 .add(
                     egui::Label::new(job)

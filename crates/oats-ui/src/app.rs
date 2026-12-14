@@ -34,7 +34,7 @@ use crate::toast::{Confirmation, ToastAction, ToastState, toasts};
 use crate::todos::{TodoAction, TodosState, todos_view};
 use crate::topic::{BAR_H as TOPIC_BAR_H, TopicAction, TopicState, topic_header, topic_list};
 use crate::transcript::{
-    PAGE_ROWS, TranscriptAction, TranscriptFocus, TranscriptPages, local_midnight_ms,
+    PAGE_ROWS, SaidAt, TranscriptAction, TranscriptFocus, TranscriptPages, local_midnight_ms,
     transcript_list, until_local_midnight,
 };
 use oats_brain::MoveTarget;
@@ -698,6 +698,9 @@ pub struct OatsApp {
     events: Vec<Event>,
     /// Every todo, in display order (open, then completed).
     todos: Vec<Todo>,
+    /// When each event and todo was said (its transcript line's start), for the hovers that
+    /// lead to the transcript; reloaded with the events and todos (`load_said_at`).
+    said_at: SaidAt,
     /// The todos whose pop-up is showing (due, or the snooze is over).
     due_now: Vec<Todo>,
     /// When the next todo comes due (a repaint is scheduled for then).
@@ -840,6 +843,7 @@ impl OatsApp {
             filed_items: Vec::new(),
             events: Vec::new(),
             todos: Vec::new(),
+            said_at: SaidAt::default(),
             due_now: Vec::new(),
             next_due: None,
             purge_due: true,
@@ -2178,6 +2182,7 @@ impl OatsApp {
             Ok(t) => self.todos = t,
             Err(e) => self.store_error(e),
         }
+        self.load_said_at();
         self.refresh_due();
         match self.store.changes(50) {
             Ok(c) => self.changes = c,
@@ -2267,6 +2272,62 @@ impl OatsApp {
         self.set_view(View::Transcripts);
         self.ensure_row_loaded(&row);
         self.transcript_focus.pending = Some(row.id);
+    }
+
+    /// Resolve when every loaded event and todo was said (`SaidAt`), the same rule as
+    /// `event_source` / `todo_source` but in two queries for the lot: an item's own segment,
+    /// else (an interpreted event) the first line of its episode, else (a todo) its event's.
+    fn load_said_at(&mut self) {
+        let mut segs: Vec<i64> = self
+            .events
+            .iter()
+            .filter_map(|e| e.source_segment_id)
+            .chain(self.todos.iter().filter_map(|t| t.source_segment_id))
+            .collect();
+        segs.sort_unstable();
+        segs.dedup();
+        let mut eps: Vec<i64> = self
+            .events
+            .iter()
+            .filter(|e| e.source_segment_id.is_none())
+            .filter_map(|e| e.source_episode_id)
+            .collect();
+        eps.sort_unstable();
+        eps.dedup();
+        let seg_times = match self.store.segment_times(&segs) {
+            Ok(m) => m,
+            Err(e) => {
+                self.store_error(e);
+                return;
+            }
+        };
+        let ep_times = match self.store.episode_first_times(&eps) {
+            Ok(m) => m,
+            Err(e) => {
+                self.store_error(e);
+                return;
+            }
+        };
+        let mut said = SaidAt::default();
+        for e in &self.events {
+            let at = e
+                .source_segment_id
+                .and_then(|s| seg_times.get(&s))
+                .or_else(|| e.source_episode_id.and_then(|ep| ep_times.get(&ep)));
+            if let Some(at) = at {
+                said.events.insert(e.id, *at);
+            }
+        }
+        for t in &self.todos {
+            let at = t
+                .source_segment_id
+                .and_then(|s| seg_times.get(&s).copied())
+                .or_else(|| t.event_id.and_then(|ev| said.events.get(&ev).copied()));
+            if let Some(at) = at {
+                said.todos.insert(t.id, at);
+            }
+        }
+        self.said_at = said;
     }
 
     /// Where an event was said: its hotword segment, else the first segment of the episode it
@@ -5159,6 +5220,7 @@ impl eframe::App for OatsApp {
                                 &self.todos,
                                 &self.nodes,
                                 &self.media_plays,
+                                &self.said_at,
                             );
                             if self.calendar_state.selected.is_some_and(|d| d != day) {
                                 // another day was picked: its plays next frame
@@ -5182,6 +5244,7 @@ impl eframe::App for OatsApp {
                                 &mut self.todos_state,
                                 &self.todos,
                                 &self.nodes,
+                                &self.said_at,
                             );
                         }
                         View::Node(id) if self.nodes.iter().any(|n| n.id == id) => {

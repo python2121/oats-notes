@@ -599,6 +599,29 @@ pub fn source_label(row: &TranscriptRow) -> Option<&'static str> {
     }
 }
 
+/// When each calendar event and todo "was said": the start of its transcript line (a hotword
+/// segment, else the first line of the episode an event was interpreted from; a todo without
+/// a line of its own takes its event's), keyed by the item's id. Loaded by the app with the
+/// events and todos (`Store::segment_times`, `Store::episode_first_times`); an item with no
+/// transcript is absent, and its hover stays "Show in transcript".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SaidAt {
+    pub events: std::collections::HashMap<i64, i64>,
+    pub todos: std::collections::HashMap<i64, i64>,
+}
+
+/// The hover of anything that jumps to a transcript line: "Show in transcript at Thu 12 Dec,
+/// 2:31 pm" (`timefmt::date_time`), or "Show in transcript" when the line's time is unknown.
+pub fn show_in_transcript(at: Option<i64>) -> String {
+    match at {
+        Some(ms) => format!(
+            "Show in transcript at {}",
+            crate::timefmt::date_time(ms, &Local)
+        ),
+        None => "Show in transcript".to_owned(),
+    }
+}
+
 /// One row; returns its rect (the hover / flash area).
 fn transcript_row(
     ui: &mut egui::Ui,
@@ -649,8 +672,13 @@ fn transcript_row(
             );
             let (at, max_w) = crate::speakers::tag_pos(time_rect);
             crate::speakers::paint_tag(ui, t, at, &tag, max_w);
-            // the speaker's hover text over the time too (the label sits on top of the slot)
-            time_resp.union(time_label.clone()).on_hover_text(tag.hover);
+            // the line's full date and time, then the speaker, over the time column (the label
+            // sits on top of the slot)
+            time_resp.union(time_label.clone()).on_hover_text(format!(
+                "{}\n{}",
+                crate::timefmt::date_time(row.started_at, &Local),
+                tag.hover
+            ));
             let w = (ui.available_width() - 44.0).max(60.0);
             ui.vertical(|ui| {
                 ui.set_width(w);

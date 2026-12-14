@@ -24,7 +24,7 @@ use oats_core::{Event, MediaClass, MediaPlay, Node, Todo};
 use crate::notes::{chip, chip_max, node_path};
 use crate::theme::{ROW_RADIUS, Tokens, scale};
 use crate::todos::{TodoAction, source_label, todo_menu};
-use crate::transcript::{clock, day_heading};
+use crate::transcript::{SaidAt, clock, day_heading, show_in_transcript};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CalendarAction {
@@ -79,6 +79,14 @@ impl DayItem<'_> {
         match self {
             DayItem::Event(e) => &e.title,
             DayItem::Todo(t) => &t.text,
+        }
+    }
+
+    /// When the item was said (its transcript line's start), if it has one.
+    fn said_at(&self, said: &SaidAt) -> Option<i64> {
+        match self {
+            DayItem::Event(e) => said.events.get(&e.id).copied(),
+            DayItem::Todo(t) => said.todos.get(&t.id).copied(),
         }
     }
 }
@@ -166,6 +174,7 @@ pub fn calendar_view(
     todos: &[Todo],
     nodes: &[Node],
     media_plays: &[MediaPlay],
+    said: &SaidAt,
 ) -> Vec<CalendarAction> {
     let t = Tokens::get(ui.ctx());
     let mut actions = Vec::new();
@@ -227,6 +236,7 @@ pub fn calendar_view(
                             selected: *day == selected,
                         },
                         items,
+                        said,
                         &mut actions,
                     );
                 }
@@ -252,6 +262,7 @@ pub fn calendar_view(
                 panel_items.get(&selected).map(Vec::as_slice).unwrap_or(&[]),
                 nodes,
                 &day_plays,
+                said,
                 &mut actions,
             );
             ui.add_space(10.0);
@@ -318,6 +329,7 @@ fn day_cell(
     day: NaiveDate,
     look: DayLook,
     items: &[DayItem<'_>],
+    said: &SaidAt,
     actions: &mut Vec<CalendarAction>,
 ) {
     let resp = ui.interact(cell, ui.id().with(("day", day)), Sense::click());
@@ -400,7 +412,11 @@ fn day_cell(
         let dim = if done { dim * 0.5 } else { dim };
         let chip_resp = ui
             .interact(r, ui.id().with(("chip", day, i)), Sense::click())
-            .on_hover_text(format!("{} — Show in transcript", item.title()));
+            .on_hover_text(format!(
+                "{} — {}",
+                item.title(),
+                show_in_transcript(item.said_at(said))
+            ));
         let fill = if chip_resp.hovered() {
             fill.gamma_multiply(1.4)
         } else {
@@ -462,6 +478,7 @@ fn day_panel(
     items: &[DayItem<'_>],
     nodes: &[Node],
     media_plays: &[MediaPlay],
+    said: &SaidAt,
     actions: &mut Vec<CalendarAction>,
 ) {
     let this_year = Local::now().year();
@@ -494,8 +511,8 @@ fn day_panel(
     }
     for item in items {
         match item {
-            DayItem::Event(e) => event_row(ui, t, e, nodes, actions),
-            DayItem::Todo(td) => todo_row(ui, t, td, nodes, actions),
+            DayItem::Event(e) => event_row(ui, t, e, nodes, item.said_at(said), actions),
+            DayItem::Todo(td) => todo_row(ui, t, td, nodes, item.said_at(said), actions),
         }
     }
     media_section(ui, t, media_plays, actions);
@@ -730,6 +747,7 @@ fn event_row(
     t: &Tokens,
     e: &Event,
     nodes: &[Node],
+    said_at: Option<i64>,
     actions: &mut Vec<CalendarAction>,
 ) {
     ui.horizontal(|ui| {
@@ -754,7 +772,7 @@ fn event_row(
                         .wrap()
                         .sense(Sense::click()),
                 )
-                .on_hover_text("Show in transcript");
+                .on_hover_text(show_in_transcript(said_at));
             if resp.clicked() {
                 actions.push(CalendarAction::ShowEvent(e.id));
             }
@@ -799,6 +817,7 @@ fn todo_row(
     t: &Tokens,
     td: &Todo,
     nodes: &[Node],
+    said_at: Option<i64>,
     actions: &mut Vec<CalendarAction>,
 ) {
     ui.horizontal(|ui| {
@@ -823,7 +842,7 @@ fn todo_row(
         trailing_wrapped(ui, |ui| {
             let mut resp = ui.add(egui::Label::new(text).wrap().sense(Sense::click()));
             if td.source_segment_id.is_some() {
-                resp = resp.on_hover_text("Show in transcript");
+                resp = resp.on_hover_text(show_in_transcript(said_at));
                 if resp.clicked() {
                     actions.push(CalendarAction::Todo(TodoAction::Show(td.id)));
                 }

@@ -1882,6 +1882,43 @@ impl Store {
         )
     }
 
+    /// When the given segments started (`id → started_at`, echoes and unknown ids left out):
+    /// the UI's "said Thu 12 Dec, 2:31 pm" hovers on todos and hotword events.
+    pub fn segment_times(&self, ids: &[i64]) -> Result<HashMap<i64, i64>, StoreError> {
+        let mut out = HashMap::new();
+        for sub in ids.chunks(500) {
+            let list = sub.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT id, started_at FROM segments WHERE id IN ({list}) AND {NOT_ECHO}"
+            ))?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+            for row in rows {
+                let (id, at) = row?;
+                out.insert(id, at);
+            }
+        }
+        Ok(out)
+    }
+
+    /// When each episode's first (non-echo) line started (`episode id → started_at`): where
+    /// an interpreted event "was said".
+    pub fn episode_first_times(&self, ids: &[i64]) -> Result<HashMap<i64, i64>, StoreError> {
+        let mut out = HashMap::new();
+        for sub in ids.chunks(500) {
+            let list = sub.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT episode_id, MIN(started_at) FROM segments
+                 WHERE episode_id IN ({list}) AND {NOT_ECHO} GROUP BY episode_id"
+            ))?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+            for row in rows {
+                let (id, at) = row?;
+                out.insert(id, at);
+            }
+        }
+        Ok(out)
+    }
+
     /// Segments not yet filed by an interpretation or the user (`categorised = 0`), oldest
     /// first (at most `limit`). No automatic pass reads it since the tier-0 categorisation
     /// was removed (2026-12); kept for the column's audits and tests.
@@ -3833,6 +3870,25 @@ mod tests {
         // from 0: the line from before the preference was turned off goes as well
         assert_eq!(s.purge_transcripts(0, 30_000)?.deleted, 1);
         assert_eq!(s.segment_count_before(i64::MAX)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn source_times_resolve_segments_and_an_episodes_first_line() -> Result<(), StoreError> {
+        let s = Store::open_in_memory()?;
+        let sess = s.begin_session(0, "t")?;
+        let a = s.insert_segment(sess, 5_000, 6_000, "first line", None)?;
+        let b = s.insert_segment(sess, 7_000, 8_000, "second line", None)?;
+        let ep = s.insert_episode(5_000, 8_000, &EpisodeContent::default(), 9_000)?;
+        s.mark_segments_interpreted(&[a.id, b.id], ep.id, 9_000)?;
+        let times = s.segment_times(&[a.id, b.id, 999])?;
+        assert_eq!(times.get(&a.id), Some(&5_000));
+        assert_eq!(times.get(&b.id), Some(&7_000));
+        assert_eq!(times.get(&999), None);
+        assert!(s.segment_times(&[])?.is_empty());
+        let firsts = s.episode_first_times(&[ep.id, 999])?;
+        assert_eq!(firsts.get(&ep.id), Some(&5_000));
+        assert_eq!(firsts.len(), 1);
         Ok(())
     }
 

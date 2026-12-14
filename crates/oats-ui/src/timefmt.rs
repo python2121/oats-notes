@@ -103,6 +103,35 @@ pub fn hm<Tz: TimeZone>(d: &DateTime<Tz>) -> String {
     clock_of(d, is_24h())
 }
 
+/// A full date and time, "Thu 12 Dec, 2:31 pm" (the year added when it is not `this_year`:
+/// "Thu 12 Dec 2025, 2:31 pm"); "--:--" when unrepresentable. THE helper for every hover
+/// that leads to a transcript line (the time column, calendar chips and rows, todo text, a
+/// note's "Show in transcript" links, search hits): a time alone leaves the day a guess.
+pub fn date_time_with<Tz: TimeZone>(ms: i64, tz: &Tz, h24: bool, this_year: i32) -> String {
+    use chrono::Datelike;
+    match tz.timestamp_millis_opt(ms).single() {
+        Some(d) if d.year() == this_year => {
+            format!(
+                "{}, {}",
+                d.naive_local().format("%a %-d %b"),
+                clock_of(&d, h24)
+            )
+        }
+        Some(d) => format!(
+            "{}, {}",
+            d.naive_local().format("%a %-d %b %Y"),
+            clock_of(&d, h24)
+        ),
+        None => "--:--".to_owned(),
+    }
+}
+
+/// [`date_time_with`] in the UI's current style, the year left out when it is the current one.
+pub fn date_time<Tz: TimeZone>(ms: i64, tz: &Tz) -> String {
+    use chrono::Datelike;
+    date_time_with(ms, tz, is_24h(), chrono::Local::now().year())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +178,17 @@ mod tests {
         set_24h(false);
         assert_eq!(clock_col(ms, &tz), " 2:05 pm");
         assert_eq!(range(ms, ms + 26 * 60_000, &tz), "2:05–2:31 pm");
+    }
+
+    #[test]
+    fn date_and_time_for_hovers() {
+        let tz = FixedOffset::east_opt(3600).unwrap();
+        let ms = 1_793_106_300_000; // Mon 27 Oct 2026, 14:05 at +01:00
+        assert_eq!(date_time_with(ms, &tz, false, 2026), "Tue 27 Oct, 2:05 pm");
+        assert_eq!(date_time_with(ms, &tz, true, 2026), "Tue 27 Oct, 14:05");
+        assert_eq!(
+            date_time_with(ms, &tz, false, 2027),
+            "Tue 27 Oct 2026, 2:05 pm"
+        );
     }
 }
