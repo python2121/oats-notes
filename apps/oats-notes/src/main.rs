@@ -192,15 +192,22 @@ fn audio_starter(
                     // until the output is known: on unless the mode says never
                     echo_dedup.store(dedup_mode.active(true), Ordering::Relaxed);
                     let flag = echo_dedup.clone();
-                    let started = oats_audio::SystemCapture::start_with(tx, move |out| {
-                        let on = dedup_mode.active(out.speakers);
-                        flag.store(on, Ordering::Relaxed);
-                        log::info!(
-                            "echo rule {} (output \"{}\", {dedup_mode:?})",
-                            if on { "on" } else { "off" },
-                            out.name
-                        );
-                    });
+                    // the silence watchdog asks whether another process plays (a stale tap
+                    // delivers zeros through a call; see oats_audio::system)
+                    let mut producers = oats_sources_macos::MacProducers::boxed();
+                    let started = oats_audio::SystemCapture::start_watched(
+                        tx,
+                        move |out| {
+                            let on = dedup_mode.active(out.speakers);
+                            flag.store(on, Ordering::Relaxed);
+                            log::info!(
+                                "echo rule {} (output \"{}\", {dedup_mode:?})",
+                                if on { "on" } else { "off" },
+                                out.name
+                            );
+                        },
+                        move || !producers.running_output().is_empty(),
+                    );
                     match started {
                         Ok(s) => Some(s),
                         Err(e) => {

@@ -34,6 +34,7 @@ pub mod measure;
 pub mod resample;
 pub mod system;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -500,6 +501,9 @@ pub fn is_terminal(kind: cpal::ErrorKind) -> bool {
 pub(crate) struct Sink {
     tx: Arc<Mutex<Option<Sender<AudioChunk>>>>,
     source: AudioSourceKind,
+    /// Chunks delivered, and how many of them carried sound (not all zeros) — read by the
+    /// system capture's silence watchdog ([`system`]).
+    counts: Arc<(AtomicU64, AtomicU64)>,
 }
 
 impl Sink {
@@ -507,7 +511,16 @@ impl Sink {
         Sink {
             tx: Arc::new(Mutex::new(Some(tx))),
             source,
+            counts: Arc::default(),
         }
+    }
+
+    /// `(chunks delivered, chunks with sound)` so far.
+    pub(crate) fn counts(&self) -> (u64, u64) {
+        (
+            self.counts.0.load(Ordering::Relaxed),
+            self.counts.1.load(Ordering::Relaxed),
+        )
     }
 
     /// `false` when the sender is closed or the receiver is gone.
@@ -515,6 +528,10 @@ impl Sink {
         let Ok(mut guard) = self.tx.lock() else {
             return false;
         };
+        self.counts.0.fetch_add(1, Ordering::Relaxed);
+        if samples.iter().any(|s| *s != 0.0) {
+            self.counts.1.fetch_add(1, Ordering::Relaxed);
+        }
         let chunk = AudioChunk {
             source: self.source,
             samples,
