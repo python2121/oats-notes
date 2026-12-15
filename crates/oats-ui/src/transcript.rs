@@ -798,7 +798,11 @@ fn transcript_row(
                 pos2(rect.left() + 3.0, rect.bottom() - 4.0),
             ),
             1.0,
-            colour.gamma_multiply(if label.tentative { 0.5 } else { 0.9 }),
+            colour.gamma_multiply(if label.tentative {
+                crate::speakers::TENTATIVE_DIM
+            } else {
+                crate::speakers::SURE_BAR
+            }),
         );
     }
     if resp.contains_pointer() || resp.context_menu_opened() {

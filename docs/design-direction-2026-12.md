@@ -268,7 +268,7 @@ hiding them behind hover would lose discoverability).
 accent 0.5 ring on the selected tile, weekend numbers tertiary, 2 pt more gap between tiles.
 
 **Transcript rows** (follow-up 9, partly): a 2 pt voice-coloured bar at the row's left and
-the speaker tag as text in that colour (no pill; a tentative match is the same text dimmed);
+the speaker tag as text in that colour (no pill; a tentative match is the same text and bar dimmed to 30 % — well under half, so a guess reads as one at a glance);
 new live rows fade and slide up 4 pt over 0.2 s (`widgets::slide_in`). Tabular figures were
 NOT done: egui has no OpenType feature control, so the time column stays in the mono face.
 

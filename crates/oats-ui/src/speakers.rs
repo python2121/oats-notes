@@ -118,6 +118,13 @@ pub fn tag_colour(t: &Tokens, voice: Option<i64>) -> Color32 {
     voice.map_or(t.accent, |id| t.speaker_colour(id))
 }
 
+/// How far a tentative match's tag and voice bar are dimmed (`gamma_multiply`): a match too
+/// loose to teach the voiceprint must read as a guess at a glance, so it is well under half
+/// of a sure line's colour (0.6 looked the same as a sure line; the user's rule, 2026-12-15).
+pub const TENTATIVE_DIM: f32 = 0.3;
+/// The voice bar's strength on a sure line.
+pub const SURE_BAR: f32 = 0.9;
+
 /// The small tag, top-left at `at`, cut with … to `max_w`.
 pub fn paint_tag(ui: &egui::Ui, t: &Tokens, at: egui::Pos2, label: &RowLabel, max_w: f32) {
     let colour = tag_colour(t, label.voice);
@@ -130,9 +137,9 @@ pub fn paint_tag(ui: &egui::Ui, t: &Tokens, at: egui::Pos2, label: &RowLabel, ma
         galley = p.layout_no_wrap(cut, t.mono(8.5), colour);
     }
     // text only, in the voice's colour (the row's 2 pt voice bar carries the colour too); a
-    // tentative match is the same text, dimmed
+    // tentative match is the same text, strongly dimmed
     let colour = if label.tentative {
-        colour.gamma_multiply(0.6)
+        colour.gamma_multiply(TENTATIVE_DIM)
     } else {
         colour
     };

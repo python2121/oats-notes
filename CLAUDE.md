@@ -193,7 +193,15 @@ video). `oats_core::{AudioSourceKind, AudioChunk}` are the shared types.
   permission prompt is up (observed), and that must not freeze the UI; dropping the guard
   waits ≤ 0.5 s, then detaches. The thread polls the default output every 2 s (one property
   read; cpal has no change notification for an input stream) and rebuilds the tap when it
-  changes (AirPods connect) or after a terminal error (retry ≤ every 30 s); each open reports
+  changes (AirPods connect) or after a terminal error (retry ≤ every 30 s), and — the
+  **silence watchdog**, `SystemCapture::start_watched` / `system::SilenceWatch` (pure, tested)
+  — when the lane has delivered only zeros for `SILENT_REBUILD_AFTER` 20 s while another
+  process produces output (the binary passes `MacProducers::running_output().is_empty()`
+  negated; asked only while silent), spaced `RETRY_AFTER` 30 s doubling to `SILENT_RETRY_MAX`
+  5 min while it stays silent (a paused player keeps its output running), reset by the first
+  chunk with sound (`Sink::counts`). Seen 2026-12-15: AirPods flipping between 48 kHz and
+  their 24 kHz call rate left the tap running but delivering zeros for 20 min with no stream
+  error, while a fresh tap on the same device heard the call; each open reports
   `OutputInfo { name, speakers }` (`output_is_speakers`: MacBook/Built-in/"speaker"/"display",
   not headphones/AirPods/buds/headsets). Known gap: the lane's sample clock is not corrected
   for the < 2 s rebuild gap.
@@ -1046,7 +1054,7 @@ returns embeddings; matching and storage are ours (pure, tested, portable).
   created`), 0 when it was tagged on a match too loose / ambiguous / short to learn from,
   NULL for older rows and lines without a voice; a user's correction sets 1, Forget / Nobody
   NULL. **The UI** draws a `speaker_sure == Some(false)` tag as the name in the voice's colour
-  dimmed to 60 % (`RowLabel::tentative`, `paint_tag`; the hover says "a tentative match"; no tag has a pill since the Dec 2026 visual pass)
+  dimmed to `speakers::TENTATIVE_DIM` = 30 % — the bar too; 60 % read the same as a sure line, the user's rule is that a guess must look like one at a glance — (`RowLabel::tentative`, `paint_tag`; the hover says "a tentative match"; no tag has a pill since the Dec 2026 visual pass)
   — the user's rule: a match too weak to teach the voiceprint is shown as a guess.
 - **Correcting a line**: the row menu's FIRST entry (every non-media row, with or without a
   voice) is **"This line was ▸"**: a search field (focused on open,
