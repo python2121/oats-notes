@@ -916,6 +916,7 @@ OATS_ENGINE=null cargo run -p oats-notes  # the app without a model (UI work; sp
 cargo run -p oats-audio --example levels  # mic sanity check: prints input level for 5 s
 scripts/aec-spike.sh [--output "MacBook Air Speakers"]   # echo-cancellation spike: plain vs voice-processing mic while `say` plays (plays sound; not during a call)
 cargo run -p oats-audio --example levels -- --system   # both lanes for 10 s (grants/prompts the System Audio Recording permission; "all zeros" = no grant)
+cargo run -p oats-audio --example tap_rebuild [3 [gap_ms] | watchdog]   # does a REBUILT system tap still hear? open/drop/reopen N times, or the silence watchdog's own rebuild path (mic open too); play `afplay /System/Library/Sounds/Glass.aiff` during each phase (2026-12-15: every phase heard it)
 cargo run -p oats-notes -- --listen --audio-file speech.wav [--audio-speed 4] [--audio-loop]   # deterministic input instead of the mic (16 kHz mono i16 WAV)
 cargo run -p oats-notes -- --listen --audio-file mic.wav --system-audio-file them.wav           # two lanes from two WAVs (the echo rule end to end)
 OATS_INPUT_DEVICE="Scarlett 2i2" …         # microphone by name (default: the built-in microphone, never silently a Bluetooth headset)
