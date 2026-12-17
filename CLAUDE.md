@@ -505,7 +505,15 @@ hotword; hotwords are unchanged.
   paged by row count (`PAGE_ROWS` = 1000; a 1000-row page lays out in ~4 ms per frame in the
   headless profile), not by day. Day headings are drawn only where the local day changes
   between consecutive rows, so an empty day never shows and nothing is special about "today"
-  (there is no Today view). Initial load = the newest page. The top marker ("Loading earlier…"
+  (there is no Today view). **Breaks** (`transcript::breaks`, pure, tested; drawn by both the
+  Transcripts view and a node page's "Show transcript" list, never where a day heading already
+  separates): a hairline with a centred tertiary caption before a row that starts more than
+  `GAP_BREAK_MS` 3 min after the previous row ended ("12 min later", `media::duration_label`)
+  — the user's rule for where a meeting ended — and, for two calls back to back with no
+  silence between, before the first line of a call on a DIFFERENT meeting link than the last
+  call heard ("new call"; `episodes::meeting_key` without query / fragment, only links that
+  name one meeting — `meeting_key_is_specific` — so Teams' landing URL and desktop apps draw
+  none; the user's own mic lines inside a call don't reset it). Initial load = the newest page. The top marker ("Loading earlier…"
   / "Beginning of history" when a page came back short) and, after a jump, the bottom marker
   ("Loading later…") request their page (`TranscriptAction::LoadEarlier/LoadLater`) once within
   `PREFETCH_VIEWPORTS` (1.5) viewport heights of the visible area (`near_viewport`); one

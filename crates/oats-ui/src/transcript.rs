@@ -1,6 +1,7 @@
 //! The transcript pane: the date helpers (local midnight, day headings, row times — pure, so
 //! they are tested with a fixed time zone) and the list itself (one row per stored segment,
-//! grouped under a heading whenever the local day changes).
+//! grouped under a heading whenever the local day changes, and a divider — `breaks` — where
+//! more than 3 minutes passed in silence or a call on another meeting link begins).
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
 use egui::{Align2, Rect, Sense, Vec2, pos2, vec2};
@@ -335,6 +336,97 @@ pub fn day_breaks<Tz: TimeZone>(
     out
 }
 
+/// A silence longer than this between two consecutive rows is drawn as a break in the
+/// transcript (a meeting ended, the user walked away): the user's rule, 3 minutes.
+pub const GAP_BREAK_MS: i64 = 3 * 60 * 1000;
+
+/// Why a divider is drawn before a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Break {
+    /// Nothing was heard for this long (ms) since the previous row ended.
+    Gap(i64),
+    /// The row is a call on a different meeting link than the call before it: two meetings
+    /// back to back with no silence between them.
+    NewCall,
+}
+
+impl Break {
+    /// The divider's caption: "12 min later" / "new call".
+    pub fn label(&self) -> String {
+        match self {
+            Break::Gap(ms) => format!("{} later", crate::media::duration_label(*ms)),
+            Break::NewCall => "new call".to_owned(),
+        }
+    }
+}
+
+/// A call's meeting link without its query / fragment, and only when it names one meeting
+/// (`episodes::meeting_key_is_specific`: Teams' landing URL is every call, a desktop app has
+/// no link — those can't tell two calls apart, so they never draw a break).
+fn call_key(r: &TranscriptRow) -> Option<String> {
+    let key = oats_brain::episodes::meeting_key(r)?;
+    oats_brain::episodes::meeting_key_is_specific(&key).then(|| {
+        key.split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/')
+            .to_owned()
+    })
+}
+
+/// Indices into `rows` (oldest first) that start after a break, with why: a gap of more than
+/// [`GAP_BREAK_MS`] since the row before (its end), or a call on a different meeting link than
+/// the last call heard (microphone lines in between — the user talking in the call — don't
+/// reset that). Never index 0; the caller skips an index where a day heading is drawn anyway.
+pub fn breaks(rows: &[TranscriptRow]) -> Vec<(usize, Break)> {
+    let mut out = Vec::new();
+    let mut last_call: Option<String> = None;
+    for (i, r) in rows.iter().enumerate() {
+        if i > 0 {
+            let gap = r.started_at - rows[i - 1].ended_at;
+            if gap > GAP_BREAK_MS {
+                out.push((i, Break::Gap(gap)));
+            }
+        }
+        if let Some(k) = call_key(r) {
+            if i > 0
+                && last_call.as_ref().is_some_and(|l| *l != k)
+                && out.last().is_none_or(|(at, _)| *at != i)
+            {
+                out.push((i, Break::NewCall));
+            }
+            last_call = Some(k);
+        }
+    }
+    out
+}
+
+/// The break divider: a hairline with its caption in the middle.
+fn break_divider(ui: &mut egui::Ui, t: &Tokens, label: &str) {
+    ui.add_space(6.0);
+    let font = t.font(11.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, t.text_tertiary);
+    let h = galley.size().y.max(8.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let y = rect.center().y;
+    let (x0, x1) = (rect.left() + 14.0, rect.right() - 14.0);
+    let mid = rect.center().x;
+    let half = galley.size().x / 2.0 + 8.0;
+    let stroke = egui::Stroke::new(1.0, t.divider);
+    ui.painter()
+        .line_segment([pos2(x0, y), pos2(mid - half, y)], stroke);
+    ui.painter()
+        .line_segment([pos2(mid + half, y), pos2(x1, y)], stroke);
+    ui.painter().galley(
+        pos2(mid - galley.size().x / 2.0, y - galley.size().y / 2.0),
+        galley,
+        t.text_tertiary,
+    );
+    ui.add_space(6.0);
+}
+
 /// A thin muted line at the top / bottom of the list; returns its rect.
 fn edge_marker(ui: &mut egui::Ui, t: &Tokens, text: &str) -> Rect {
     let r = ui
@@ -401,6 +493,7 @@ pub fn transcript_list(
     tend_selection(ui, rows);
     let (has_earlier, has_later) = (pages.has_earlier, pages.has_later);
     let breaks = day_breaks(rows, &Local);
+    let gaps = self::breaks(rows);
     let out = egui::ScrollArea::vertical()
         .id_salt("transcript-scroll")
         .auto_shrink([false, false])
@@ -432,7 +525,9 @@ pub fn transcript_list(
                 crate::widgets::arrivals(ui.ctx(), arrivals_key(), &new);
             }
             let mut next_break = breaks.iter().peekable();
+            let mut next_gap = gaps.iter().peekable();
             for (i, row) in rows.iter().enumerate() {
+                let gap = next_gap.next_if(|(at, _)| *at == i);
                 if let Some((_, day)) = next_break.next_if(|(at, _)| *at == i) {
                     if i > 0 {
                         ui.add_space(10.0);
@@ -452,6 +547,8 @@ pub fn transcript_list(
                         );
                     });
                     ui.add_space(4.0);
+                } else if let Some((_, why)) = gap {
+                    break_divider(ui, &t, &why.label());
                 }
                 let arrived = crate::widgets::arrived_at(ui.ctx(), arrivals_key(), row.id);
                 let rect = crate::widgets::slide_in(ui, arrived, |ui| {
@@ -556,9 +653,12 @@ pub fn transcript_rows(
     let mut actions = Vec::new();
     tend_selection(ui, rows);
     let breaks = day_breaks(rows, &Local);
+    let gaps = self::breaks(rows);
     let this_year = Local::now().year();
     let mut next_break = breaks.iter().peekable();
+    let mut next_gap = gaps.iter().peekable();
     for (i, row) in rows.iter().enumerate() {
+        let gap = next_gap.next_if(|(at, _)| *at == i);
         if let Some((_, day)) = next_break.next_if(|(at, _)| *at == i) {
             let heading = day
                 .map(|d| day_heading(d, this_year))
@@ -575,6 +675,8 @@ pub fn transcript_rows(
                 );
             });
             ui.add_space(4.0);
+        } else if let Some((_, why)) = gap {
+            break_divider(ui, &t, &why.label());
         }
         transcript_row(ui, &t, row, rows, draft, &mut actions);
     }
@@ -963,6 +1065,40 @@ mod tests {
             categorised: false,
             ..TranscriptRow::default()
         }
+    }
+
+    #[test]
+    fn a_break_follows_three_minutes_of_silence_or_a_different_call_link() {
+        let m = 60_000;
+        let call = |id, at, url: &str| TranscriptRow {
+            source: AudioSourceKind::System,
+            media_kind: Some(oats_core::MediaClass::Meeting),
+            media_ref: Some(url.to_owned()),
+            ..row(id, at)
+        };
+        let rows = vec![
+            row(1, 0),
+            row(2, 2 * m),                    // 2 min of silence: no break
+            row(3, 2 * m + 1000 + 3 * m + 1), // just over 3 min after row 2 ended: a gap
+            call(4, 6 * m, "https://meet.google.com/abc-defg-hij?authuser=0"),
+            row(5, 7 * m), // me, inside the call
+            call(6, 8 * m, "https://meet.google.com/abc-defg-hij#x"), // same meeting
+            call(7, 9 * m, "https://meet.google.com/zzz-zzzz-zzz"), // back to back: new call
+            call(8, 10 * m, "https://teams.cloud.microsoft/"), // unspecific: nothing
+            call(9, 11 * m, "https://teams.cloud.microsoft/"),
+            call(10, 20 * m, "https://meet.google.com/zzz-zzzz-zzz"), // a gap, not two breaks
+        ];
+        assert_eq!(
+            breaks(&rows),
+            vec![
+                (2, Break::Gap(3 * m + 1)),
+                (6, Break::NewCall),
+                (9, Break::Gap(9 * m - 1000)),
+            ]
+        );
+        assert_eq!(Break::Gap(12 * m).label(), "12 min later");
+        assert_eq!(Break::NewCall.label(), "new call");
+        assert!(breaks(&rows[..1]).is_empty());
     }
 
     #[test]
